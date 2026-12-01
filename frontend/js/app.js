@@ -76,8 +76,29 @@
   var currentView = "dashboard";
   var currentSubject = null;
   var lastSubject = null; // subject id of the subject view currently shown
+  var lastCourse = null; // course id of the course view currently shown
   var subjectTab = "overview";
   var navStack = [];
+  var quizReturn = null; // where a quiz should return to when left/finished
+
+  // Subject display order everywhere: 1. ASF Act, 2. English,
+  // 3. General Knowledge, 4. Mathematics, 5. Islamiat.
+  var SUBJECT_ORDER = ["asf", "english", "gk", "maths", "islamiat"];
+  function orderedSubjects(list) {
+    var order = {};
+    SUBJECT_ORDER.forEach(function (id, i) { order[id] = i; });
+    return (list || []).slice().sort(function (a, b) {
+      return (order[a.id] == null ? 99 : order[a.id]) - (order[b.id] == null ? 99 : order[b.id]);
+    });
+  }
+  // Sequential topic locking: topic N opens only when topic N-1 is marked
+  // complete, or when the topic itself is already complete. Topic 0 is
+  // always open. (The backend enforces the same rule.)
+  function isTopicUnlocked(subjectId, topicIdx) {
+    if (+topicIdx <= 0) return true;
+    return !!progress[subjectId + "-" + (+topicIdx)] || !!progress[subjectId + "-" + (+topicIdx - 1)];
+  }
+  var LOCK_MSG = "Upar wale topics pehle complete karo";
 
   function courseName(id) {
     var c = courses.filter(function (x) { return x.id === id; })[0];
@@ -194,23 +215,42 @@
     $("userAvatar").textContent = (session.name || "S").trim().charAt(0).toUpperCase();
     if (session.role === "admin") $("navAdmin").classList.remove("hidden");
     else $("navAdmin").classList.add("hidden");
-    // Load everything the app needs, then open the dashboard.
+    // Load only what the dashboard needs first (subjects, courses,
+    // announcements, progress) so the app opens fast. Schedule, results and
+    // attempts load lazily the first time a view needs them — see
+    // ensureSchedule / ensureAttempts / ensureResults below.
     Promise.all([
-      apiOrNull("/api/subjects").then(function (r) { subjects = r || []; }),
+      apiOrNull("/api/subjects").then(function (r) { subjects = orderedSubjects(r || []); }),
       apiOrNull("/api/courses").then(function (r) { courses = r || []; }),
       apiOrNull("/api/announcements").then(function (r) { announcements = r || []; }),
-      apiOrNull("/api/schedule").then(function (r) { scheduleData = r; }),
       apiOrNull("/api/progress").then(function (r) {
         progress = {};
         (r || []).forEach(function (p) { if (p.done) progress[p.subject_id + "-" + p.topic_idx] = true; });
       }),
-      apiOrNull("/api/attempts").then(function (r) {
-        attempts = {};
-        (r || []).forEach(function (a) { attempts[a.quiz_key] = a; });
-      }),
-      apiOrNull("/api/results/mine").then(function (r) { myResults = r || []; }),
     ]).then(function () { showView("dashboard"); });
   }
+
+  // Lazy loaders — fetch once, cache, refresh on demand.
+  var scheduleLoaded = false, attemptsLoaded = false, resultsLoaded = false;
+  function ensureSchedule() {
+    if (scheduleLoaded) return Promise.resolve(scheduleData);
+    return apiOrNull("/api/schedule").then(function (r) { scheduleData = r; scheduleLoaded = true; return r; });
+  }
+  function ensureAttempts() {
+    if (attemptsLoaded) return Promise.resolve(attempts);
+    return apiOrNull("/api/attempts").then(function (r) {
+      attempts = {};
+      (r || []).forEach(function (a) { attempts[a.quiz_key] = a; });
+      attemptsLoaded = true;
+      return attempts;
+    });
+  }
+  function ensureResults() {
+    if (resultsLoaded) return Promise.resolve(myResults);
+    return apiOrNull("/api/results/mine").then(function (r) { myResults = r || []; resultsLoaded = true; return myResults; });
+  }
+  function refreshAttempts() { attemptsLoaded = false; return ensureAttempts(); }
+  function refreshResults() { resultsLoaded = false; return ensureResults(); }
 
   function boot() {
     loadSocials();
@@ -220,13 +260,34 @@
     }
     var token = getToken();
     if (!token) return; // stay on the login page
-    api("/api/me")
-      .then(function (u) { session = u; enterApp(); })
-      .catch(function () { setToken(""); /* stay on login */ });
+    // A slow or failed session check must NOT log the student out: only a
+    // 401/403 (bad or expired token) clears the token. A network error or a
+    // cold-start timeout keeps the token and offers a retry, so a student
+    // who opened the LMS once stays logged in across refreshes and reopens.
+    $("backendNote").textContent = "Checking your session…";
+    function trySession(retryLeft) {
+      api("/api/me")
+        .then(function (u) { $("backendNote").textContent = ""; session = u; enterApp(); })
+        .catch(function (err) {
+          if (err && (err.status === 401 || err.status === 403)) {
+            setToken("");
+            $("backendNote").textContent = "";
+            return;
+          }
+          if (retryLeft > 0) {
+            setTimeout(function () { trySession(retryLeft - 1); }, 1500);
+          } else {
+            $("backendNote").innerHTML = "Connection is slow right now — your login is saved. <a href=\"#\" id=\"retrySession\">Tap here to try again</a>.";
+            var b = $("retrySession");
+            if (b) b.addEventListener("click", function (e) { e.preventDefault(); $("backendNote").textContent = "Checking your session…"; trySession(1); });
+          }
+        });
+    }
+    trySession(1);
   }
 
   /* ---------------- navigation ---------------- */
-  var TITLES = { dashboard: "Dashboard", subjects: "My Courses", subject: "Course", schedule: "Lecture Schedule", assignments: "Assignments & Tasks", handouts: "Handouts / Downloads", mock: "Full Mock Test", results: "My Results", leaderboard: "Leaderboard", fee: "Account Book — Fee & Admission", help: "Instructions", admin: "Admin Panel", quiz: "Quiz" };
+  var TITLES = { dashboard: "Dashboard", subjects: "My Courses", course: "ASF Preparation", subject: "Course", schedule: "Lecture Schedule", assignments: "Assignments & Tasks", handouts: "Handouts / Downloads", mock: "Full Mock Test", results: "My Results", leaderboard: "Leaderboard", fee: "Account Book — Fee & Admission", help: "Instructions", admin: "Admin Panel", quiz: "Quiz" };
 
   $("sideNav").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-nav]");
@@ -260,19 +321,23 @@
   }
 
   function showView(view, arg, fromBack) {
-    if (!fromBack && currentView !== view) {
-      navStack.push({ view: currentView, arg: currentView === "subject" ? lastSubject : null });
+    // The quiz is transient: leaving it never pushes it onto the back stack,
+    // so Back from the view a quiz returns to never lands on an empty quiz.
+    if (!fromBack && currentView !== view && currentView !== "quiz") {
+      navStack.push({ view: currentView, arg: currentView === "subject" ? lastSubject : (currentView === "course" ? lastCourse : null) });
       if (navStack.length > 8) navStack.shift();
     }
     currentView = view;
     if (view === "subject") lastSubject = arg;
+    if (view === "course") lastCourse = arg;
     var content = $("content");
     document.querySelectorAll("#sideNav button").forEach(function (b) {
-      b.classList.toggle("active", b.getAttribute("data-nav") === view || (view === "subject" && b.getAttribute("data-nav") === "subjects"));
+      b.classList.toggle("active", b.getAttribute("data-nav") === view || ((view === "subject" || view === "course") && b.getAttribute("data-nav") === "subjects"));
     });
     var render = {
       dashboard: renderDashboard,
       subjects: renderCourses,
+      course: function () { renderCourse(arg); },
       subject: function () { renderSubject(arg); },
       schedule: renderSchedule,
       assignments: renderAssignments,
@@ -288,6 +353,13 @@
     if (render) render();
     else content.innerHTML = "";
     window.scrollTo(0, 0);
+  }
+
+  // Loading skeleton (3 shimmering rows) shown while a view fetches its data.
+  function skeletonHTML(rows) {
+    var h = "";
+    for (var i = 0; i < (rows || 3); i++) h += '<div class="skel" style="height:64px; margin-bottom:0.7rem;"></div>';
+    return h;
   }
 
   function getSubject(id) {
@@ -325,7 +397,7 @@
     $("content").innerHTML = html;
     bindBackBar();
     document.querySelectorAll("[data-open-course]").forEach(function (b) {
-      b.addEventListener("click", function () { showView("subjects"); });
+      b.addEventListener("click", function () { showView("course", b.getAttribute("data-open-course")); });
     });
   }
 
@@ -335,22 +407,51 @@
     var html = backBarHTML() + '<div class="section-title"><h3>My Courses</h3></div>' +
       '<p style="color:var(--muted); margin-top:-0.4rem; max-width:70ch;">The course you are enrolled in is open. Other preparation courses stay locked until the admin enrols you in them.</p>' +
       '<div class="course-grid">' + courses.map(function (c) {
-        if (c.id === enrolled) return '<button class="card course-card" data-open-asf="1"><h4>' + c.name + "</h4><p>" + c.description + '</p><span class="chip">Enrolled</span> <span class="chip gold">Open</span></button>';
+        if (c.id === enrolled) return '<button class="card course-card" data-open-course="' + c.id + '"><h4>' + c.name + "</h4><p>" + c.description + '</p><span class="chip">Enrolled</span> <span class="chip gold">Open course &rarr;</span></button>';
         return '<div class="card course-card locked"><span class="lock-ic">&#128274;</span><h4>' + c.name + "</h4><p>" + c.description + '</p><span class="chip red">Locked</span></div>';
       }).join("") + "</div>";
-    html += '<div id="asfSubjects"></div>';
     $("content").innerHTML = html;
     bindBackBar();
-    var openBtn = document.querySelector("[data-open-asf]");
-    if (openBtn) openBtn.addEventListener("click", function () {
-      var box = $("asfSubjects");
-      box.innerHTML = '<div class="section-title" style="margin-top:1.4rem;"><h3>ASF Preparation — Subjects</h3><span class="chip">' + totalLectures() + ' video lectures</span></div><div class="subject-grid">' + subjects.map(subjectCard).join("") + "</div>";
-      bindSubjectCards();
-      box.scrollIntoView({ behavior: "smooth", block: "start" });
+    document.querySelectorAll("[data-open-course]").forEach(function (b) {
+      b.addEventListener("click", function () { showView("course", b.getAttribute("data-open-course")); });
     });
     document.querySelectorAll(".course-card.locked").forEach(function (el) {
       el.addEventListener("click", function () { toast("This course is locked. Contact the admin for admission to this course."); });
     });
+  }
+
+  /* ==================== COURSE VIEW (ASF Preparation) ==================== */
+  function renderCourse(courseId) {
+    var c = courses.filter(function (x) { return x.id === courseId; })[0] || courses[0];
+    if (!c) {
+      $("content").innerHTML = backBarHTML() + '<div class="card empty"><p>No course found.</p></div>';
+      bindBackBar();
+      return;
+    }
+    var subs = orderedSubjects(subjects);
+    var totalTopics = 0, totalLecs = 0, doneTopics = 0;
+    subs.forEach(function (s) {
+      totalTopics += s.topic_count || 0;
+      totalLecs += s.lecture_count || 0;
+      for (var i = 0; i < (s.topic_count || 0); i++) if (progress[s.id + "-" + i]) doneTopics++;
+    });
+    var overall = totalTopics ? Math.round((doneTopics / totalTopics) * 100) : 0;
+    // First subject that is not finished yet = where the student continues.
+    var nextIdx = -1;
+    subs.forEach(function (s, i) { if (nextIdx < 0 && subjectProgress(s) < 100) nextIdx = i; });
+    if (nextIdx < 0 && subs.length) nextIdx = 0;
+    var html = backBarHTML() +
+      '<div class="course-hero card"><img src="assets/hero.jpg" alt="" /><div class="course-hero-in">' +
+      '<img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="60" height="60" style="border-radius:50%; flex:none;" />' +
+      '<div style="flex:1; min-width:220px;"><b>' + esc(c.name) + '</b><span class="sub">' + esc(c.description) + '</span></div>' +
+      '<span class="chip gold">Enrolled</span></div></div>' +
+      '<div class="card" style="padding:1.1rem 1.25rem; margin-bottom:1.2rem;"><div style="display:flex; justify-content:space-between; font-size:0.88rem; font-weight:700; margin-bottom:0.4rem;"><span>Your overall progress</span><span>' + doneTopics + " of " + totalTopics + " topics · " + overall + '%</span></div><div class="progress gold"><i style="width:' + overall + '%"></i></div></div>' +
+      '<div class="section-title"><h3>Subjects — study in this order</h3><span class="chip">' + totalLecs + ' video lectures</span></div>' +
+      '<div class="subject-grid">' + subs.map(function (s, i) { return subjectCard(s, i, i === nextIdx); }).join("") + "</div>" +
+      '<p style="color:var(--muted); font-size:0.9rem; margin-top:1rem;">ASF Act first — then English, General Knowledge, Mathematics and Islamiat. Inside a subject, finish one topic before the next one opens.</p>';
+    $("content").innerHTML = html;
+    bindBackBar();
+    bindSubjectCards();
   }
 
   var ICONS = {
@@ -358,14 +459,16 @@
     play: "&#9654;", lock: "&#128274;",
   };
 
-  function subjectCard(s) {
+  function subjectCard(s, idx, isNext) {
     var p = subjectProgress(s);
     var lecs = s.lecture_count || 0;
     var handouts = s.topic_count || 0;
     var quizzes = (s.mcq_count && s.id === "asf") ? s.topic_count : lecs;
+    var num = (idx == null ? "" : ("0" + (idx + 1)).slice(-2));
     return '<button class="card subject-card' + (s.id === "asf" ? " featured" : "") + '" data-subject="' + s.id + '">' +
       '<span class="sc-top"><span class="ic" style="background:' + s.soft + "; color:" + s.color + ';">' + (ICONS[s.icon] || ICONS.book) + "</span>" +
-      (s.id === "asf" ? '<span class="chip gold">First subject · Start here</span>' : '<span class="chip">' + s.topic_count + " topics</span>") + "</span>" +
+      (num ? '<span class="ord-num">' + num + "</span>" : "") +
+      (isNext ? '<span class="chip gold">Continue here</span>' : (p === 100 ? '<span class="chip">Complete ✓</span>' : '<span class="chip">' + s.topic_count + " topics</span>")) + "</span>" +
       "<h4>" + s.name + "</h4><p>" + s.short + "</p>" +
       '<div class="sc-stats"><span><b>' + lecs + "</b> lectures</span><span><b>" + handouts + "</b> handouts</span><span><b>" + quizzes + "</b> quizzes</span></div>" +
       '<div class="progress"><i style="width:' + p + '%"></i></div>' +
@@ -384,9 +487,10 @@
   /* ==================== SUBJECT DETAIL ==================== */
   function renderSubject(id) {
     var content = $("content");
-    content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading course…</p></div>';
+    content.innerHTML = backBarHTML() + '<div class="card" style="padding:1.2rem;">' + skeletonHTML(4) + "</div>";
     bindBackBar();
-    loadSubjectDetail(id).then(function (s) {
+    Promise.all([loadSubjectDetail(id), ensureAttempts()]).then(function (res) {
+      var s = res[0];
       currentSubject = id;
       $("pageTitle").textContent = s.name;
       var p = subjectProgress(s);
@@ -410,18 +514,20 @@
       if (s.id === "asf" && scheduleData) html += asfOverviewExtra();
       html += "</div>";
 
-      // Handouts tab
+      // Handouts tab — one handout per topic, in the same order as the lectures.
       html += '<div id="tab-handouts" class="' + (subjectTab === "handouts" ? "" : "hidden") + '"><div class="card">' + s.topics.map(function (t, i) {
-        return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Handout ' + (i + 1) + " — " + esc(t.title) + "</b><span>" + s.name + (t.mcq_count > 0 ? " · " + t.mcq_count + " questions — question, answer & detail" : " · Topic notes · " + t.notes.length + " key points") + (t.topic_date ? " · " + esc(t.topic_date) : "") + '</span></div><button class="btn small ghost" data-handout="' + i + '">View handout</button></div>';
-      }).join("") + (s.id === "asf" ? completeHandoutRow() : "") + '</div><p style="color:var(--muted); font-size:0.88rem;">Handouts open as a proper PDF-style document with the Rozgar Pakistan Update logo — view it here or download the PDF.' + (s.id === "asf" ? " The Complete Handout at the end has all 9 ASF Act lectures (Q1–Q99) in one document." : "") + "</p></div>";
+        var unlocked = isTopicUnlocked(s.id, i);
+        return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Handout ' + (i + 1) + " — " + esc(t.title) + "</b><span>" + s.name + (t.mcq_count > 0 ? " · " + t.mcq_count + " questions — question, answer & detail" : " · Topic notes · " + t.notes.length + " key points") + (t.topic_date ? " · " + esc(t.topic_date) : "") + (unlocked ? "" : " · &#128274; " + LOCK_MSG) + '</span></div>' + (unlocked ? '<button class="btn small ghost" data-handout="' + i + '">View handout</button>' : '<button class="btn small" disabled>Locked</button>') + "</div>";
+      }).join("") + (s.id === "asf" ? completeHandoutRow() : "") + '</div><p style="color:var(--muted); font-size:0.88rem;">Handouts open as a proper PDF-style document with the Rozgar Pakistan Update logo — view it here or download the PDF. Handouts follow the lectures: as new lectures are added, their handouts appear here in the same order.' + (s.id === "asf" ? " The Complete Handout at the end has all 9 ASF Act lectures (Q1–Q99) in one document." : "") + "</p></div>";
 
       // Quizzes tab
-      html += '<div id="tab-quizzes" class="' + (subjectTab === "quizzes" ? "" : "hidden") + '"><div class="card" style="padding:1.1rem 1.25rem; margin-bottom:1rem;"><b>One quiz for every lecture — one attempt only</b><p style="margin:0.3rem 0 0; color:var(--muted); font-size:0.92rem;">Watch a lecture, then attempt its own quiz — Day 1 lecture, Day 1 quiz. Each lecture quiz can be attempted <b>only once</b>: when you finish it, it is locked as Attempted and cannot be started again. Select an answer and press Done to lock it; the correct answer is shown only in the result. Questions open one by one in order — if you skip a question, tap its number below the question (or use Previous) to go back to it and answer it before you finish. You cannot jump ahead to a question you have not reached yet.</p></div>' +
+      html += '<div id="tab-quizzes" class="' + (subjectTab === "quizzes" ? "" : "hidden") + '"><div class="card" style="padding:1.1rem 1.25rem; margin-bottom:1rem;"><b>One quiz for every lecture — one attempt only</b><p style="margin:0.3rem 0 0; color:var(--muted); font-size:0.92rem;">Watch a lecture, then attempt its own quiz — Day 1 lecture, Day 1 quiz. Each lecture quiz can be attempted <b>only once</b>: when you finish it, it is locked as Attempted and cannot be started again. Select an answer and press Done to lock it; the correct answer is shown only in the result. Questions open one by one in order — if you skip a question, tap its number below the question (or use Previous) to go back to it and answer it before you finish. You cannot jump ahead to a question you have not reached yet. Topics open one by one: complete a topic to unlock the next one.</p></div>' +
         (s.id === "asf" ? asfQuizRows(s) : s.topics.map(function (t, ti) {
+          var unlocked = isTopicUnlocked(s.id, ti);
           return t.lectures.map(function (l, li) {
             var n = s.topics.slice(0, ti).reduce(function (a, x) { return a + x.lectures.length; }, 0) + li + 1;
             var att = attempts["lec:" + s.id + ":" + ti + ":" + li];
-            return '<div class="card quiz-row"><div style="flex:1; min-width:200px;"><b>Lecture ' + n + " Quiz — " + esc(t.title) + "</b><span>Lecture: " + esc(l.title) + " · 5 MCQs · 5 marks</span></div>" + (att ? '<span class="chip">Attempted ✓ · Score ' + att.score + "/" + att.total + '</span><button class="btn small" disabled>Attempted</button>' : '<button class="btn small" data-lecquiz="' + ti + ":" + li + '">Start Quiz</button>') + "</div>";
+            return '<div class="card quiz-row"><div style="flex:1; min-width:200px;"><b>Lecture ' + n + " Quiz — " + esc(t.title) + "</b><span>Lecture: " + esc(l.title) + " · 5 MCQs · 5 marks" + (unlocked ? "" : " · &#128274; " + LOCK_MSG) + "</span></div>" + (att ? '<span class="chip">Attempted ✓ · Score ' + att.score + "/" + att.total + '</span><button class="btn small" disabled>Attempted</button>' : (unlocked ? '<button class="btn small" data-lecquiz="' + ti + ":" + li + '">Start Quiz</button>' : '<button class="btn small" disabled>Locked</button>')) + "</div>";
           }).join("");
         }).join("")) +
         '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>' + s.name + ' — Weekly Quiz</b><span>All topics of this subject · 10 MCQs · 10 marks</span></div><button class="btn small gold" data-weekly="1">Start Weekly Quiz</button></div></div>';
@@ -431,9 +537,13 @@
       if (s.id === "asf") { html += asfLectureRows(s); }
       else s.topics.forEach(function (t, i) {
         var done = !!progress[s.id + "-" + i];
-        html += '<div class="card topic' + (done ? " done" : "") + '" data-topic="' + i + '">' +
-          '<button class="topic-head" data-toggle="' + i + '"><span class="topic-num">' + (done ? "✓" : (i + 1)) + "</span><b>Topic " + (i + 1) + ": " + esc(t.title) + '</b><span class="chip">' + t.lectures.length + ' lectures</span><span class="chev">▾</span></button>' +
+        var unlocked = isTopicUnlocked(s.id, i);
+        html += '<div class="card topic' + (done ? " done" : "") + (unlocked ? "" : " locked") + '" data-topic="' + i + '">' +
+          '<button class="topic-head" data-toggle="' + i + '"><span class="topic-num">' + (done ? "✓" : (unlocked ? (i + 1) : "🔒")) + "</span><b>Topic " + (i + 1) + ": " + esc(t.title) + '</b><span class="chip">' + t.lectures.length + ' lectures</span>' + (unlocked ? "" : '<span class="chip red">Locked</span>') + '<span class="chev">▾</span></button>' +
           '<div class="topic-body">';
+        if (!unlocked) {
+          html += '<p class="lock-note">&#128274; ' + LOCK_MSG + ' — pehle Topic ' + i + ' complete karo, phir ye topic khulega.</p>';
+        } else {
         if (t.topic_date) html += '<p class="topic-date">Scheduled: ' + esc(t.topic_date) + "</p>";
         t.lectures.forEach(function (lec, li) {
           if (lec.youtube_id) {
@@ -445,6 +555,7 @@
         });
         html += '<div class="notes"><h5>Topic Notes — key points</h5><ul>' + t.notes.map(function (n) { return "<li>" + esc(n.text_en) + "</li>"; }).join("") + "</ul></div>";
         html += '<div class="topic-actions">' + (done ? '<button class="btn small ghost" data-undone="' + i + '">Remove complete mark</button>' : '<button class="btn small" data-done="' + i + '">Mark topic complete</button>') + "</div>";
+        }
         html += "</div></div>";
       });
       html += "</div>";
@@ -480,10 +591,10 @@
         });
       });
       content.querySelectorAll("[data-lecture]").forEach(function (el) {
-        el.addEventListener("click", function () { openVideo(el.getAttribute("data-lecture")); });
+        el.addEventListener("click", function () { openVideo(el.getAttribute("data-lecture"), null); });
       });
-      content.querySelectorAll("[data-watch]").forEach(function (el) {
-        el.addEventListener("click", function () { window.open("https://www.youtube.com/watch?v=" + el.getAttribute("data-watch"), "_blank", "noopener"); });
+      content.querySelectorAll("[data-embed]").forEach(function (el) {
+        el.addEventListener("click", function () { openVideo(el.getAttribute("data-title"), el.getAttribute("data-embed")); });
       });
       content.querySelectorAll("[data-done]").forEach(function (btn) {
         btn.addEventListener("click", function () {
@@ -515,17 +626,37 @@
       .catch(function (err) { toast(err.message); });
   }
 
-  function openVideo(title) {
+  // Video player modal. Lectures that have a YouTube video play INLINE in
+  // the LMS (embedded player). Lectures with no video URL yet show a clear
+  // message instead of the old "Unlisted on YouTube" dialog.
+  function openVideo(title, youtubeId) {
     $("modalLectureTitle").textContent = title;
+    var player = document.querySelector("#videoModal .player");
+    var watchLink = $("modalWatchLink");
+    var note = $("modalLectureText");
+    if (youtubeId) {
+      player.innerHTML = '<iframe src="https://www.youtube-nocookie.com/embed/' + youtubeId + '?autoplay=1&rel=0" title="' + esc(title) + '" allow="accelerometer; autoplay; encrypted-media; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe>';
+      note.textContent = "Playing inside the LMS. You can also open it on YouTube.";
+      watchLink.href = "https://www.youtube.com/watch?v=" + youtubeId;
+      watchLink.classList.remove("hidden");
+    } else {
+      player.innerHTML = '<img src="assets/asf.jpg" alt="" /><div class="center"><div class="big-play">&#9654;</div><b>' + esc(title) + '</b></div>';
+      note.textContent = "Is lecture ki video abhi LMS mein add nahi hui. Admin jald add karenge — tab tak handout aur notes se tayyari karein.";
+      watchLink.classList.add("hidden");
+    }
     $("videoModal").classList.remove("hidden");
     document.body.classList.add("modal-open");
   }
-  $("modalClose").addEventListener("click", function () {
+  function closeVideo() {
+    // Clear the player so an embedded video stops playing.
+    var player = document.querySelector("#videoModal .player");
+    if (player) player.innerHTML = "";
     $("videoModal").classList.add("hidden");
     document.body.classList.remove("modal-open");
-  });
+  }
+  $("modalClose").addEventListener("click", closeVideo);
   $("videoModal").addEventListener("click", function (e) {
-    if (e.target === $("videoModal")) { $("videoModal").classList.add("hidden"); document.body.classList.remove("modal-open"); }
+    if (e.target === $("videoModal")) closeVideo();
   });
 
   /* ---------- ASF Act special rows ---------- */
@@ -535,22 +666,23 @@
     return p[0].slice(0, 3) + " " + p[1] + " " + p[2].slice(0, 3);
   }
   function asfLectureRows(s) {
-    var html = '<p style="color:var(--muted); margin:0 0 1rem; max-width:72ch;">One lecture every day, 7 – 17 December 2026. Click any lecture — its date, its title or the Watch Lecture button — to open the video on YouTube. Every lecture also has its own handout and quiz: use the Handout and Lecture Quiz buttons under the lecture, or open the Handouts and Quizzes tabs above.</p>';
+    var html = '<p style="color:var(--muted); margin:0 0 1rem; max-width:72ch;">One lecture every day, 7 – 17 December 2026. Click any lecture to watch the video right here inside the LMS. Every lecture also has its own handout and quiz: use the Handout and Lecture Quiz buttons under the lecture, or open the Handouts and Quizzes tabs above. Topics open one by one — complete a topic to unlock the next one.</p>';
     s.topics.forEach(function (t, i) {
       var lec = t.lectures[0];
       var done = !!progress[s.id + "-" + i];
-      html += '<div class="card lec-row">' +
-        '<button class="lec-open" data-watch="' + lec.youtube_id + '" aria-label="Watch ' + esc(t.title) + ' on YouTube">' +
+      var unlocked = isTopicUnlocked(s.id, i);
+      html += '<div class="card lec-row' + (unlocked ? "" : " locked") + '">' +
+        '<button class="lec-open" ' + (unlocked ? 'data-embed="' + lec.youtube_id + '" data-title="' + esc(t.title) + '" aria-label="Watch ' + esc(t.title) + ' inside the LMS"' : "disabled") + '>' +
         '<span class="lec-date">' + shortDate(t.topic_date) + "</span>" +
         '<span class="lec-main"><b>' + esc(t.title) + "</b><span>" + esc(lec.title) + " · Duration " + lec.duration + " · Educate Pakistan with Muhammad Nasir</span></span>" +
         '<span class="chip gold">' + (t.mcq_count > 0 ? "Video + handout + quiz" : "Full revision video") + "</span>" +
         (done ? '<span class="chip">Complete ✓</span>' : "") +
-        '<span class="btn gold">Watch Lecture</span>' +
+        (unlocked ? '<span class="btn gold">▶ Watch Lecture</span>' : '<span class="chip red">&#128274; Locked</span>') +
         "</button>" +
         '<div class="lec-actions">' +
-        '<button class="btn small ghost" data-handout="' + i + '">Handout</button>' +
-        (t.mcq_count > 0 ? (attempts["asflec:" + i] ? '<span class="chip">Quiz attempted ✓ · ' + attempts["asflec:" + i].score + "/" + attempts["asflec:" + i].total + '</span>' : '<button class="btn small ghost" data-asfquiz="' + i + '">Lecture Quiz</button>') : "") +
-        (done ? '<button class="btn small ghost" data-undone="' + i + '">Remove complete mark</button>' : '<button class="btn small" data-done="' + i + '">Mark topic complete</button>') +
+        (unlocked ? '<button class="btn small ghost" data-handout="' + i + '">Handout</button>' : '<span class="lock-note">&#128274; ' + LOCK_MSG + '</span>') +
+        (unlocked && t.mcq_count > 0 ? (attempts["asflec:" + i] ? '<span class="chip">Quiz attempted ✓ · ' + attempts["asflec:" + i].score + "/" + attempts["asflec:" + i].total + '</span>' : '<button class="btn small ghost" data-asfquiz="' + i + '">Lecture Quiz</button>') : "") +
+        (unlocked ? (done ? '<button class="btn small ghost" data-undone="' + i + '">Remove complete mark</button>' : '<button class="btn small" data-done="' + i + '">Mark topic complete</button>') : "") +
         "</div></div>";
     });
     return html;
@@ -568,8 +700,9 @@
     s.topics.forEach(function (t, ti) {
       if (!t.mcq_count) return;
       var att = attempts["asflec:" + ti];
-      html += '<div class="card quiz-row"><div style="flex:1; min-width:200px;"><b>Lecture ' + (ti + 1) + " Quiz — " + esc(t.title) + "</b><span>From this lecture's video · " + t.mcq_count + " MCQs · " + t.mcq_count + " marks" + (t.topic_date ? " · " + esc(t.topic_date) : "") + "</span></div>" +
-        (att ? '<span class="chip">Attempted ✓ · Score ' + att.score + "/" + att.total + '</span><button class="btn small" disabled>Attempted</button>' : '<button class="btn small" data-asfquiz="' + ti + '">Start Quiz</button>') + "</div>";
+      var unlocked = isTopicUnlocked(s.id, ti);
+      html += '<div class="card quiz-row"><div style="flex:1; min-width:200px;"><b>Lecture ' + (ti + 1) + " Quiz — " + esc(t.title) + "</b><span>From this lecture's video · " + t.mcq_count + " MCQs · " + t.mcq_count + " marks" + (t.topic_date ? " · " + esc(t.topic_date) : "") + (unlocked ? "" : " · &#128274; " + LOCK_MSG) + "</span></div>" +
+        (att ? '<span class="chip">Attempted ✓ · Score ' + att.score + "/" + att.total + '</span><button class="btn small" disabled>Attempted</button>' : (unlocked ? '<button class="btn small" data-asfquiz="' + ti + '">Start Quiz</button>' : '<button class="btn small" disabled>Locked</button>')) + "</div>";
     });
     html += '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>ASF Act — Mock Test 1</b><span>Sunday 13 Dec 2026 · Lectures 1–6 · Q1–Q70 · 70 MCQs · 70 marks</span></div><button class="btn small gold" data-asfmock="1">Start Mock Test 1</button></div>';
     html += '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>ASF Act — Mock Test 2</b><span>Sunday 20 Dec 2026 · Full ASF Act · Q1–Q100 · 99 MCQs · 99 marks</span></div><button class="btn small gold" data-asfmock="2">Start Mock Test 2</button></div>';
@@ -586,8 +719,9 @@
   /* ==================== LECTURE SCHEDULE ==================== */
   function renderSchedule() {
     if (!scheduleData) {
-      $("content").innerHTML = backBarHTML() + '<div class="card empty"><p>Schedule is loading…</p></div>';
+      $("content").innerHTML = backBarHTML() + '<div class="card" style="padding:1.2rem;">' + skeletonHTML(4) + "</div>";
       bindBackBar();
+      ensureSchedule().then(function () { if (currentView === "schedule") renderSchedule(); });
       return;
     }
     var html = backBarHTML() + '<div class="card" style="display:flex; align-items:center; gap:1.1rem; flex-wrap:wrap; padding:1.15rem 1.3rem; margin-bottom:1.1rem; background:linear-gradient(120deg, var(--green-50), var(--surface) 60%);">' +
@@ -651,33 +785,47 @@
   /* ==================== HANDOUTS / DOWNLOADS ==================== */
   function renderHandouts() {
     var content = $("content");
+    var subs = orderedSubjects(subjects);
     var html = backBarHTML() + '<div class="section-title"><h3>Handouts / Downloads</h3></div>';
-    html += '<div class="subj-boxes">' + subjects.map(function (s) {
+    html += '<div class="subj-boxes">' + subs.map(function (s) {
       return '<button class="card subj-box" data-hsubj="' + s.id + '"><span class="ic" style="background:' + s.soft + "; color:" + s.color + ';">' + (ICONS[s.icon] || ICONS.book) + "</span><span><b>" + s.name + "</b><span class=\"sub\">" + (s.topic_count || 0) + " handouts</span></span></button>";
     }).join("") + "</div>";
+    html += '<p style="color:var(--muted); font-size:0.9rem; margin:0 0 1rem;">Handouts follow the lectures — one handout per topic, in the same order. Tap a subject, then a handout to view it or download the PDF.</p>';
     html += '<div id="handoutList"></div>';
     content.innerHTML = html;
     bindBackBar();
     var listBox = $("handoutList");
     function showSubjectHandouts(sid) {
+      listBox.innerHTML = '<div class="card" style="padding:1.2rem;">' + skeletonHTML(3) + "</div>";
       loadSubjectDetail(sid).then(function (s) {
+        // Topic handouts render immediately from the cached subject detail
+        // (no full content is fetched for the list — content loads only
+        // when a handout is opened). Admin-uploaded handouts are slotted
+        // in under their own topic when they arrive.
         var rows = s.topics.map(function (t, i) {
-          return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Handout ' + (i + 1) + " — " + esc(t.title) + "</b><span>" + s.name + (t.mcq_count > 0 ? " · " + t.mcq_count + " questions — question, answer & detail" : " · Topic notes · " + t.notes.length + " key points") + (t.topic_date ? " · " + esc(t.topic_date) : "") + '</span></div><button class="btn small ghost" data-handout="' + i + '">View handout</button></div>';
-        }).join("");
-        // Admin-uploaded handouts for this subject
+          var unlocked = isTopicUnlocked(s.id, i);
+          return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Handout ' + (i + 1) + " — " + esc(t.title) + "</b><span>" + s.name + " · Topic " + (i + 1) + " of " + s.topics.length + (t.mcq_count > 0 ? " · " + t.mcq_count + " questions — question, answer & detail" : " · Topic notes · " + t.notes.length + " key points") + (t.topic_date ? " · " + esc(t.topic_date) : "") + (unlocked ? "" : " · &#128274; " + LOCK_MSG) + '</span></div>' + (unlocked ? '<button class="btn small ghost" data-handout="' + i + '">View handout</button>' : '<button class="btn small" disabled>Locked</button>') + "</div>";
+        });
+        listBox.innerHTML = '<div class="card">' + rows.join("") + "</div>";
+        bindHandoutRows();
         apiOrNull("/api/handouts?subject=" + sid).then(function (up) {
-          var extra = (up || []).map(function (h) {
+          var allRows = rows.slice();
+          var withTopic = (up || []).filter(function (h) { return h.topic_idx != null; }).sort(function (a, b) { return a.topic_idx - b.topic_idx; });
+          withTopic.forEach(function (h) {
+            var row = '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>' + esc(h.title) + '</b><span>Added by admin · Handout ' + (h.topic_idx + 1) + "</span></div>" + (h.file_url ? '<a class="btn small gold" href="' + esc(h.file_url) + '" target="_blank" rel="noopener">Open</a>' : '<span class="chip">New</span>') + "</div>";
+            allRows.splice(Math.min(h.topic_idx + 1, allRows.length), 0, row);
+          });
+          var extra = (up || []).filter(function (h) { return h.topic_idx == null; }).map(function (h) {
             return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>' + esc(h.title) + '</b><span>Added by admin</span></div>' + (h.file_url ? '<a class="btn small gold" href="' + esc(h.file_url) + '" target="_blank" rel="noopener">Open</a>' : '<span class="chip">New</span>') + "</div>";
           }).join("");
-          listBox.innerHTML = '<div class="card">' + rows + extra + "</div>";
+          listBox.innerHTML = '<div class="card">' + allRows.join("") + extra + "</div>";
+          bindHandoutRows();
+        });
+        function bindHandoutRows() {
           listBox.querySelectorAll("[data-handout]").forEach(function (hb) {
             hb.addEventListener("click", function () { openHandout(s, parseInt(hb.getAttribute("data-handout"), 10)); });
           });
-        });
-        listBox.innerHTML = '<div class="card">' + rows + "</div>";
-        listBox.querySelectorAll("[data-handout]").forEach(function (hb) {
-          hb.addEventListener("click", function () { openHandout(s, parseInt(hb.getAttribute("data-handout"), 10)); });
-        });
+        }
       });
     }
     content.querySelectorAll("[data-hsubj]").forEach(function (b) {
@@ -687,7 +835,11 @@
         showSubjectHandouts(b.getAttribute("data-hsubj"));
       });
     });
-    if (subjects.length) showSubjectHandouts(subjects[0].id);
+    if (subs.length) {
+      var firstBox = content.querySelector("[data-hsubj='" + subs[0].id + "']");
+      if (firstBox) firstBox.classList.add("active");
+      showSubjectHandouts(subs[0].id);
+    }
   }
 
   /* ==================== HANDOUT VIEWER + PDF ==================== */
@@ -947,29 +1099,61 @@
   }
 
   /* ==================== MOCK TEST INTRO ==================== */
+  // "2026-12-20" -> "20 Dec 2026"
+  function fmtDate(iso) {
+    if (!iso) return "";
+    var p = iso.split("-");
+    if (p.length !== 3) return iso;
+    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return (+p[2]) + " " + (months[+p[1] - 1] || "") + " " + p[0];
+  }
   function renderMockIntro() {
-    var html = backBarHTML() +
-      '<div class="card" style="padding:1.5rem 1.6rem; text-align:center; max-width:760px; margin:0 auto;">' +
-      '<img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="76" height="76" style="border-radius:50%; margin-bottom:0.8rem;" />' +
-      '<h3 style="margin:0 0 0.4rem;">Full Mock Test — ASF Preparation</h3>' +
-      '<p style="color:var(--muted); margin:0 0 1.2rem; max-width:60ch; margin-left:auto; margin-right:auto;">This is the exact pattern of the real ASF written test — 50 MCQs, 50 marks, 10 questions from each subject. Use it to check your full preparation before the test day.</p>' +
-      '<div class="stat-grid three" style="margin-bottom:1.4rem;">' +
-      '<div class="card stat"><span>Total Questions</span><b>50</b></div>' +
-      '<div class="card stat"><span>Total Marks</span><b>50</b></div>' +
-      '<div class="card stat"><span>Time</span><b>30 minutes</b></div>' +
-      '<div class="card stat"><span>English</span><b>10 MCQs</b></div>' +
-      '<div class="card stat"><span>Mathematics</span><b>10 MCQs</b></div>' +
-      '<div class="card stat"><span>GK</span><b>10 MCQs</b></div>' +
-      '<div class="card stat"><span>Islamiat</span><b>10 MCQs</b></div>' +
-      '<div class="card stat"><span>ASF Act</span><b>10 MCQs</b></div>' +
-      '<div class="card stat"><span>Negative Marking</span><b>None</b></div>' +
-      '</div>' +
-      '<div class="card" style="padding:1rem 1.2rem; text-align:left; margin-bottom:1.4rem;"><b>Before you start</b><ul class="steps-num" style="margin:0.6rem 0 0;"><li>One attempt per mock test — once you submit, you cannot start it again.</li><li>Select an answer, then press Done to lock it. You can go back with Previous to change an unlocked answer.</li><li>Skipped questions stay unanswered — go back and answer them before you press Submit Test.</li><li>When the time ends, the test submits itself automatically.</li><li>The result shows your score, subject-wise marks and the correct answers.</li></ul></div>' +
-      '<button class="btn gold big" id="startMockBtn">Start Mock Test</button>' +
-      '<p style="color:var(--muted); font-size:0.9rem;">One attempt only. Timer: 30:00.</p></div>';
-    $("content").innerHTML = html;
+    var content = $("content");
+    content.innerHTML = backBarHTML() + '<div class="card" style="padding:1.2rem;">' + skeletonHTML(3) + "</div>";
     bindBackBar();
-    $("startMockBtn").addEventListener("click", startMockTest);
+    Promise.all([apiOrNull("/api/settings/mock"), ensureAttempts()]).then(function (res) {
+      if (currentView !== "mock") return;
+      var st = res[0] || { open_date: null, is_open: false, attempted: false };
+      var att = attempts["mock:full"];
+      var head = backBarHTML() +
+        '<div class="card" style="padding:1.5rem 1.6rem; text-align:center; max-width:760px; margin:0 auto;">' +
+        '<img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="76" height="76" style="border-radius:50%; margin-bottom:0.8rem;" />' +
+        '<h3 style="margin:0 0 0.4rem;">Full Mock Test — ASF Preparation</h3>' +
+        '<p style="color:var(--muted); margin:0 0 1.2rem; max-width:60ch; margin-left:auto; margin-right:auto;">This is the exact pattern of the real ASF written test — 50 MCQs, 50 marks, 10 questions from each subject. Use it to check your full preparation before the test day.</p>' +
+        '<div class="stat-grid three" style="margin-bottom:1.4rem;">' +
+        '<div class="card stat"><span>Total Questions</span><b>50</b></div>' +
+        '<div class="card stat"><span>Total Marks</span><b>50</b></div>' +
+        '<div class="card stat"><span>Time</span><b>30 minutes</b></div>' +
+        '<div class="card stat"><span>English</span><b>10 MCQs</b></div>' +
+        '<div class="card stat"><span>Mathematics</span><b>10 MCQs</b></div>' +
+        '<div class="card stat"><span>GK</span><b>10 MCQs</b></div>' +
+        '<div class="card stat"><span>Islamiat</span><b>10 MCQs</b></div>' +
+        '<div class="card stat"><span>ASF Act</span><b>10 MCQs</b></div>' +
+        '<div class="card stat"><span>Negative Marking</span><b>None</b></div>' +
+        '</div>';
+      var foot = '<div class="card" style="padding:1rem 1.2rem; text-align:left; margin-bottom:1.4rem;"><b>Before you start</b><ul class="steps-num" style="margin:0.6rem 0 0;"><li>One attempt per mock test — once you submit, you cannot start it again.</li><li>Select an answer, then press Done to lock it. You can go back with Previous to change an unlocked answer.</li><li>Skipped questions stay unanswered — go back and answer them before you press Submit Test.</li><li>When the time ends, the test submits itself automatically.</li><li>The result shows your score, subject-wise marks and the correct answers.</li></ul></div>';
+      if (att || st.attempted) {
+        content.innerHTML = head +
+          '<div class="card" style="padding:1.2rem 1.4rem; margin-bottom:1.2rem; background:var(--gold-soft); border-color:var(--gold);"><b>You already attempted the Full Mock Test — one attempt only.</b><p style="margin:0.4rem 0 0; color:var(--ink-2);">' + (att ? "Your score: <b>" + att.score + "/" + att.total + "</b>." : "") + ' You can see the full result in My Results.</p></div>' +
+          '<button class="btn gold big" id="mockResultsBtn">View My Results</button></div>';
+        bindBackBar();
+        $("mockResultsBtn").addEventListener("click", function () { showView("results"); });
+        return;
+      }
+      if (!st.is_open) {
+        content.innerHTML = head +
+          '<div class="card" style="padding:1.2rem 1.4rem; margin-bottom:1.2rem; background:var(--gold-soft); border-color:var(--gold);"><b>' + (st.open_date ? "Mock test " + fmtDate(st.open_date) + " ko open hoga." : "Mock test abhi band hai.") + '</b><p style="margin:0.4rem 0 0; color:var(--ink-2);">' + (st.open_date ? "Is date se pehle mock test start nahi hoga. Tab tak lectures, handouts aur quizzes se tayyari karein." : "Admin jald opening date batayenge. Tab tak lectures, handouts aur quizzes se tayyari karein.") + '</p></div>' +
+          '<button class="btn" disabled>Start Mock Test</button>' +
+          '<p style="color:var(--muted); font-size:0.9rem;">One attempt only. Timer: 30:00.</p></div>';
+        bindBackBar();
+        return;
+      }
+      content.innerHTML = head + foot +
+        '<button class="btn gold big" id="startMockBtn">Start Mock Test</button>' +
+        '<p style="color:var(--muted); font-size:0.9rem;">One attempt only. Timer: 30:00.</p></div>';
+      bindBackBar();
+      $("startMockBtn").addEventListener("click", startMockTest);
+    });
   }
 
   /* ==================== QUIZ ENGINE ==================== */
@@ -982,33 +1166,38 @@
   function startQuiz(subjectId) {
     var s = getSubject(subjectId);
     api("/api/quizzes/weekly?subject=" + subjectId).then(function (j) {
-      launchQuiz("weekly", s.name + " — Weekly Quiz", j.questions, (j.time_minutes || 10) * 60, s.name, subjectId, null, "weekly:" + subjectId, 1);
+      launchQuiz("weekly", s.name + " — Weekly Quiz", j.questions, (j.time_minutes || 10) * 60, s.name, subjectId, null, "weekly:" + subjectId, 1, { view: "subject", arg: subjectId, tab: "quizzes", label: "Back to Quizzes" });
     }).catch(function (err) { toast(err.message); });
   }
   function startLectureQuiz(subjectId, topicIdx, lectureIdx) {
     var s = getSubject(subjectId);
     api("/api/quizzes/lecture?subject=" + subjectId + "&topic=" + topicIdx + "&lecture=" + lectureIdx).then(function (j) {
       var t = (subjectCache[subjectId] || s).topics[topicIdx];
-      launchQuiz("lecture", s.name + " — Lecture Quiz", j.questions, (j.time_minutes || 5) * 60, s.name, subjectId, null, "lec:" + subjectId + ":" + topicIdx + ":" + lectureIdx, 1);
+      launchQuiz("lecture", s.name + " — Lecture Quiz", j.questions, (j.time_minutes || 5) * 60, s.name, subjectId, null, "lec:" + subjectId + ":" + topicIdx + ":" + lectureIdx, 1, { view: "subject", arg: subjectId, tab: "quizzes", label: "Back to Quizzes" });
     }).catch(function (err) { toast(err.message); });
   }
   function startAsfLectureQuiz(topicIdx) {
     api("/api/quizzes/asf-lecture?topic=" + topicIdx).then(function (j) {
-      launchQuiz("asflec", "ASF Act — Lecture Quiz", j.questions, (j.time_minutes || 10) * 60, "ASF Act", "asf", null, "asflec:" + topicIdx, 1);
+      launchQuiz("asflec", "ASF Act — Lecture Quiz", j.questions, (j.time_minutes || 10) * 60, "ASF Act", "asf", null, "asflec:" + topicIdx, 1, { view: "subject", arg: "asf", tab: "quizzes", label: "Back to Quizzes" });
     }).catch(function (err) { toast(err.message); });
   }
   function startAsfMock(n) {
     api("/api/quizzes/asf-mock?n=" + n).then(function (j) {
-      launchQuiz("asfmock", "ASF Act — Mock Test " + n, j.questions, (j.time_minutes || 70) * 60, "ASF Act", "asf", null, "asfmock:" + n, 1);
+      launchQuiz("asfmock", "ASF Act — Mock Test " + n, j.questions, (j.time_minutes || 70) * 60, "ASF Act", "asf", null, "asfmock:" + n, 1, { view: "subject", arg: "asf", tab: "quizzes", label: "Back to Quizzes" });
     }).catch(function (err) { toast(err.message); });
   }
   function startMockTest() {
-    api("/api/mock").then(function (j) {
-      launchQuiz("mock", "Full Mock Test — ASF Preparation", j.questions, (j.time_minutes || 30) * 60, "Mock", null, null, "mock:full", 1);
+    // Re-check the gate right before starting (the intro already checked it).
+    api("/api/settings/mock").then(function (st) {
+      if (st.attempted || attempts["mock:full"]) { toast("You have already attempted the Full Mock Test. One attempt only."); return; }
+      if (!st.is_open) { toast(st.open_date ? "The Full Mock Test opens on " + fmtDate(st.open_date) + "." : "The Full Mock Test is closed right now."); return; }
+      api("/api/mock").then(function (j) {
+        launchQuiz("mock", "Full Mock Test — ASF Preparation", j.questions, (j.time_minutes || 30) * 60, "Mock", null, null, "mock:full", 1, { view: "mock", label: "Back to Mock Test" });
+      }).catch(function (err) { toast(err.message); });
     }).catch(function (err) { toast(err.message); });
   }
 
-  function launchQuiz(kind, title, questions, seconds, subjectName, subjectId, meta, quizKey, attemptLimit) {
+  function launchQuiz(kind, title, questions, seconds, subjectName, subjectId, meta, quizKey, attemptLimit, returnTo) {
     if (isAttempted(quizKey)) { toast("You have already attempted this quiz. One attempt only."); return; }
     if (!questions || !questions.length) { toast("No questions available for this quiz yet."); return; }
     quiz = {
@@ -1018,10 +1207,22 @@
       locked: new Array(questions.length).fill(false),
       submitted: false, finished: false, startedAt: Date.now(),
     };
+    // Where to go back to when the quiz is left or finished — the topic/quiz
+    // list the student came from, never the dashboard.
+    quizReturn = returnTo || { view: "dashboard", label: "Back to Dashboard" };
     currentView = "quiz";
     document.querySelectorAll("#sideNav button").forEach(function (b) { b.classList.remove("active"); });
     $("pageTitle").textContent = "Quiz — " + title;
     renderQuiz();
+  }
+
+  function exitQuiz() {
+    stopQuizTimer();
+    var back = quizReturn || { view: "dashboard", label: "Back to Dashboard" };
+    quiz = null;
+    quizReturn = null;
+    if (back.tab) subjectTab = back.tab;
+    showView(back.view, back.arg || null);
   }
 
   function quizLeftSeconds() { return quiz.left; }
@@ -1031,35 +1232,41 @@
     var q = quiz.questions[quiz.current];
     var answered = quiz.answers.filter(function (a) { return a !== null; }).length;
     var total = quiz.questions.length;
-    var html = '<button class="back-link" id="quitQuizBtn">&larr; Exit Quiz</button>' +
-      '<div class="quiz-top"><div><h3 style="margin:0;">' + esc(quiz.title) + '</h3><p style="margin:0.25rem 0 0; color:var(--muted);">Question ' + (quiz.current + 1) + " of " + total + "</p></div>" +
-      '<div class="quiz-timer" id="quizTimer">' + fmtTime(quiz.left) + '</div>' +
-      '<div style="min-width:140px; text-align:right;"><b>' + answered + "/" + total + '</b><span style="color:var(--muted);"> answered</span><div class="progress" style="margin-top:0.4rem;"><i style="width:' + Math.round((answered / total) * 100) + '%"></i></div></div></div>' +
-      '<div class="card" style="padding:1.5rem 1.6rem; max-width:820px; margin:0 auto;"><h3 style="margin:0 0 1.1rem; font-size:1.15rem; line-height:1.6;">Q' + (quiz.current + 1) + ". " + esc(q.question) + "</h3>" +
-      '<div class="options">' + q.options.map(function (opt, i) {
+    var pct = Math.round((answered / total) * 100);
+    var html = '<div class="qw">' +
+      '<div class="qw-top"><button class="qw-exit" id="quitQuizBtn">&larr; Exit Quiz</button>' +
+      '<div class="qw-prog"><div class="qw-prog-text"><b>Question ' + (quiz.current + 1) + " of " + total + "</b><span>" + answered + " answered</span></div>" +
+      '<div class="qw-bar"><i style="width:' + pct + '%"></i></div></div>' +
+      '<div class="qw-timer" id="quizTimer">' + fmtTime(quiz.left) + "</div></div>" +
+      '<div class="qw-head"><span class="qw-kicker">' + esc(quiz.title) + '</span><h3 class="qw-title">Q' + (quiz.current + 1) + ". " + esc(q.question) + "</h3>" +
+      '<p class="qw-urdu">Sahi option par tap karein — phir Done dabayein.</p></div>' +
+      '<div class="qw-opts">' + q.options.map(function (opt, i) {
         var sel = quiz.answers[quiz.current] === i;
         var locked = quiz.locked[quiz.current];
-        return '<button class="option' + (sel ? " sel" : "") + '" data-opt="' + i + '"' + (locked ? " disabled" : "") + "><b>" + String.fromCharCode(65 + i) + "</b><span>" + esc(opt) + "</span></button>";
+        return '<button class="qw-opt' + (sel ? " sel" : "") + '" data-opt="' + i + '"' + (locked ? " disabled" : "") + "><span class=\"qw-letter\">" + String.fromCharCode(65 + i) + "</span><span>" + esc(opt) + "</span></button>";
       }).join("") + "</div>" +
-      (quiz.locked[quiz.current] ? '<p style="color:var(--muted);">Answer locked ✓ — you cannot change it now. Use Previous / Next to move.</p>' : "") +
-      '<div style="display:flex; gap:0.6rem; flex-wrap:wrap; margin-top:1.3rem;">' +
+      (quiz.locked[quiz.current] ? '<p class="qw-locked-note">Answer locked ✓ — you cannot change it now. Use Previous / Next to move.</p>' : "") +
+      '<div class="qw-nav">' +
       '<button class="btn ghost" id="quizPrev"' + (quiz.current === 0 ? " disabled" : "") + '>Previous</button>' +
       (quiz.locked[quiz.current] ? "" : '<button class="btn gold" id="quizDone"' + (quiz.answers[quiz.current] === null ? " disabled" : "") + '>Done — Lock Answer</button>') +
+      '<span style="flex:1;"></span>' +
       '<button class="btn" id="quizNext">' + (quiz.current === total - 1 ? "Finish — Review" : "Skip") + "</button>" +
-      "</div></div>" +
-      '<div class="dots">' + quiz.questions.map(function (_, i) {
+      "</div>" +
+      '<div class="qw-dots">' + quiz.questions.map(function (_, i) {
         var cls = "";
         if (i === quiz.current) cls = " cur";
         else if (quiz.answers[i] !== null) cls = quiz.locked[i] ? " done" : " ans";
-        return '<button class="dot' + cls + '" data-dot="' + i + '"' + (i > quiz.current && quiz.answers[i] === null ? " disabled" : "") + ">" + (i + 1) + "</button>";
-      }).join("") + "</div>";
+        return '<button class="qw-dot' + cls + '" data-dot="' + i + '"' + (i > quiz.current && quiz.answers[i] === null ? " disabled" : "") + ">" + (i + 1) + "</button>";
+      }).join("") + "</div>" +
+      '<p class="qw-legend"><span><i class="lg-cur"></i>Current</span><span><i class="lg-ans"></i>Answered</span><span><i class="lg-done"></i>Locked</span></p>' +
+      "</div>";
     content.innerHTML = html;
     bindQuizButtons();
     startQuizTimer();
   }
 
   function bindQuizButtons() {
-    $("quitQuizBtn").addEventListener("click", function () { openConfirm("Are you sure you want to leave this quiz?<br>Your progress will be lost.", "Yes, Leave", function () { stopQuizTimer(); quiz = null; showView("dashboard"); }); });
+    $("quitQuizBtn").addEventListener("click", function () { openConfirm("Are you sure you want to leave this quiz?<br>Your progress will be lost.", "Yes, Leave", function () { exitQuiz(); }); });
     document.querySelectorAll("[data-opt]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var i = parseInt(btn.getAttribute("data-opt"), 10);
@@ -1110,16 +1317,26 @@
     quiz.finished = true;
     stopQuizTimer();
     var unanswered = quiz.answers.filter(function (a) { return a === null; }).length;
-    var html = '<div class="card" style="padding:1.6rem 1.8rem; max-width:640px; margin:1.2rem auto; text-align:center;">' +
-      '<h3 style="margin:0 0 0.4rem;">Review before submitting</h3>' +
-      '<p style="color:var(--muted); margin:0 0 1.2rem;">You answered <b>' + (quiz.questions.length - unanswered) + " of " + quiz.questions.length + "</b> questions" + (unanswered ? " — <b>" + unanswered + " question" + (unanswered > 1 ? "s are" : " is") + " unanswered</b> and will count as wrong." : ".") + "</p>" +
-      '<div style="display:flex; gap:0.6rem; justify-content:center; flex-wrap:wrap;">' +
-      '<button class="btn ghost" id="reviewBack">Go Back</button>' +
-      '<button class="btn gold" id="submitQuizBtn">Submit ' + (quiz.kind === "mock" ? "Test" : "Quiz") + "</button></div>" +
-      '<p style="color:var(--muted); font-size:0.9rem;">After you submit, you cannot change any answer and this quiz cannot be attempted again.</p></div>';
+    var html = '<div class="qw">' +
+      '<div class="qw-head"><span class="qw-kicker">' + esc(quiz.title) + '</span><h3 class="qw-title">Review before submitting</h3>' +
+      '<p class="qw-urdu">Sab answers check kar lein — phir Submit karein. Skipped questions bhi dekh lein.</p></div>' +
+      '<p style="text-align:center; color:var(--muted); margin:0 0 1.2rem;">You answered <b>' + (quiz.questions.length - unanswered) + " of " + quiz.questions.length + "</b> questions" + (unanswered ? " — <b>" + unanswered + " question" + (unanswered > 1 ? "s are" : " is") + " unanswered</b> and will count as wrong." : ".") + "</p>" +
+      '<div class="qw-review">' + quiz.questions.map(function (q, i) {
+        var a = quiz.answers[i];
+        return '<div class="qw-rev-row' + (a === null ? " skipped" : "") + '"><span class="qw-rev-num">Q' + (i + 1) + "</span><span class=\"qw-rev-q\">" + esc(q.question) + '</span><span class="qw-rev-a">' + (a === null ? "Skipped" : "Option " + String.fromCharCode(65 + a) + " — " + esc(q.options[a])) + "</span>" + (a === null ? '<button class="btn small gold" data-review="' + i + '">Answer</button>' : "") + "</div>";
+      }).join("") + "</div>" +
+      '<div class="qw-nav"><button class="btn ghost" id="reviewBack">Go Back</button><span style="flex:1;"></span><button class="btn gold" id="submitQuizBtn">Submit ' + (quiz.kind === "mock" ? "Test" : "Quiz") + "</button></div>" +
+      '<p style="color:var(--muted); font-size:0.9rem; text-align:center;">After you submit, you cannot change any answer and this quiz cannot be attempted again.</p></div>';
     $("content").innerHTML = html;
     $("reviewBack").addEventListener("click", function () { quiz.finished = false; renderQuiz(); });
-    $("submitQuizBtn").addEventListener("click", function () { submitQuiz(false); });
+    document.querySelectorAll("[data-review]").forEach(function (b) {
+      b.addEventListener("click", function () { quiz.finished = false; quiz.current = parseInt(b.getAttribute("data-review"), 10); renderQuiz(); });
+    });
+    $("submitQuizBtn").addEventListener("click", function () {
+      var submitNow = function () { submitQuiz(false); };
+      if (unanswered > 0) openConfirm("You have " + unanswered + " unanswered question" + (unanswered > 1 ? "s" : "") + ". Submit anyway?", "Submit Test", submitNow);
+      else submitNow();
+    });
   }
 
   function submitQuiz(auto) {
@@ -1143,13 +1360,10 @@
     };
     api("/api/results", { method: "POST", body: body }).then(function (j) {
       // Re-fetch the attempt list + my results so the lock state is correct everywhere.
-      return apiOrNull("/api/attempts").then(function (r) {
-        attempts = {};
-        (r || []).forEach(function (a) { attempts[a.quiz_key] = a; });
-        return apiOrNull("/api/results/mine").then(function (r2) { myResults = r2 || []; return j; });
-      });
-    }).then(function (j) { renderQuizResult(j, auto); })
-      .catch(function (err) {
+      refreshAttempts();
+      refreshResults();
+      renderQuizResult(j, auto);
+    }).catch(function (err) {
         quiz.submitted = false;
         $("content").innerHTML = '<div class="card empty"><p>Could not submit: ' + esc(err.message) + '</p><p><button class="btn gold" id="retrySubmit">Try again</button></p></div>';
         $("retrySubmit").addEventListener("click", function () { submitQuiz(auto); });
@@ -1175,27 +1389,31 @@
     });
     var perSubject = Object.keys(perSubj).map(function (k) { return perSubj[k]; });
     j.perSubject = perSubject;
-    var html = '<button class="back-link" id="resultBack">&larr; Back to Dashboard</button>' +
-      '<div class="card" style="padding:2rem 1.6rem; text-align:center; max-width:760px; margin:0 auto;">' +
-      '<div class="ring" style="--p:' + pct + '; --col:' + (pass ? "var(--green)" : "#b3541e") + ';"><span><b>' + score + "/" + total + '</b><span style="font-size:0.85rem; color:var(--muted);">' + pct + '% · ' + (pass ? "Passed ✓" : "Keep practising") + "</span></span></div>" +
-      '<h3 style="margin:1rem 0 0.3rem;">' + esc(quizTitle) + '</h3><p style="color:var(--muted); margin:0 0 1rem;">' + esc(quizSubject) + " · " + new Date().toLocaleDateString() + (auto ? " · Submitted automatically — time was up" : "") + "</p>";
+    var title = pct >= 80 ? "Excellent!" : pct >= 60 ? "Well done!" : pct >= 40 ? "Good effort!" : "Keep practicing!";
+    var back = quizReturn || { view: "dashboard", label: "Back to Dashboard" };
+    var html = '<div class="qw">' +
+      '<div class="qw-head"><span class="qw-kicker">' + esc(quizTitle) + '</span><h3 class="qw-title">' + title + '</h3>' +
+      '<p class="qw-urdu">' + esc(quizSubject) + " · " + new Date().toLocaleDateString() + (auto ? " · Submitted automatically — time was up" : "") + "</p></div>" +
+      '<div class="qw-score"><div class="qw-ring" style="--pct:' + pct + ';"><b>' + pct + '%</b></div>' +
+      '<div class="qw-score-num"><b>' + score + " / " + total + '</b><span>correct answers · ' + (pass ? "Passed ✓" : "Keep practising") + "</span></div></div>";
     if (perSubject.length) {
       html += '<div class="stat-grid three" style="margin:0 0 1.2rem;">' + perSubject.map(function (r) {
         return '<div class="card stat"><span>' + esc(r.name) + "</span><b>" + r.score + "/" + r.total + "</b></div>";
       }).join("") + "</div>";
     }
-    html += '<div style="display:flex; gap:0.6rem; justify-content:center; flex-wrap:wrap;"><button class="btn gold" id="dlResultPdf">Download Result PDF</button><button class="btn ghost" id="resultDash">Dashboard</button></div></div>';
-    html += '<div class="card" style="padding:1.3rem 1.5rem; max-width:760px; margin:1rem auto 0;"><h4 style="margin:0 0 0.8rem;">Review — correct answers</h4>' +
+    html += '<div class="qw-review">' +
       (j.review || []).map(function (r, i) {
-        if (r.missing) return '<div class="review-item bad"><b>Q' + (i + 1) + '.</b><p>Question could not be loaded.</p></div>';
+        if (r.missing) return '<div class="qw-rev-row skipped"><span class="qw-rev-num">Q' + (i + 1) + '</span><span class="qw-rev-q">Question could not be loaded.</span></div>';
         var ok = r.correct;
         var chosenText = (r.chosen === null || r.chosen === undefined) ? "<i>Skipped</i>" : esc(r.options[r.chosen]);
         var correctText = esc(r.options[r.correct_answer]);
-        return '<div class="review-item' + (ok ? " ok" : " bad") + '"><b>Q' + (i + 1) + ". " + esc(r.question) + "</b><p><b>Your answer:</b> " + chosenText + "</p><p><b>Correct answer:</b> " + correctText + "</p>" + (r.explanation ? "<p class=\"ex\">" + esc(r.explanation) + "</p>" : "") + (r.explanation_ru ? '<p class="ex"><b>Roman Urdu:</b> ' + esc(r.explanation_ru) + "</p>" : "") + "</div>";
-      }).join("") + "</div>";
+        return '<div class="qw-rev-row' + (ok ? " ok" : " wrong") + '"><span class="qw-rev-num">' + (ok ? "✓" : "✗") + "</span><span class=\"qw-rev-q\">Q" + (i + 1) + ". " + esc(r.question) + "<br><span style=\"color:" + (ok ? "var(--green)" : "var(--danger)") + "; font-size:0.86rem;\">Your answer: " + chosenText + "</span><br><span style='color:var(--green); font-size:0.86rem;'>Correct answer: " + correctText + "</span>" + (r.explanation ? "<br><span style='color:var(--muted); font-size:0.86rem;'>" + esc(r.explanation) + "</span>" : "") + (r.explanation_ru ? "<br><span style='color:var(--green); font-size:0.86rem;'>Roman Urdu: " + esc(r.explanation_ru) + "</span>" : "") + "</span></div>";
+      }).join("") + "</div>" +
+      '<div class="qw-nav"><button class="btn gold" id="resultDoneBtn">' + esc(back.label) + '</button><button class="btn" id="dlResultPdf">Download Result PDF</button>' + (quiz && (quiz.kind === "mock" || quiz.kind === "asfmock") ? '<button class="btn" id="resultScoresBtn">View My Results</button>' : "") + "</div></div>";
     $("content").innerHTML = html;
-    $("resultBack").addEventListener("click", function () { quiz = null; showView("dashboard"); });
-    $("resultDash").addEventListener("click", function () { quiz = null; showView("dashboard"); });
+    $("resultDoneBtn").addEventListener("click", function () { exitQuiz(); });
+    var rs = $("resultScoresBtn");
+    if (rs) rs.addEventListener("click", function () { exitQuiz(); showView("results"); });
     $("dlResultPdf").addEventListener("click", function () { downloadResultPdf(j); });
     quiz = null;
   }
@@ -1229,37 +1447,56 @@
 
   /* ==================== MY RESULTS ==================== */
   function renderResults() {
-    var html = backBarHTML() + '<div class="section-title"><h3>My Results</h3></div>';
-    if (!myResults.length) {
-      html += '<div class="card empty"><h3 style="margin:0 0 0.4rem; color:var(--ink);">No results yet</h3><p style="margin:0;">Attempt a lecture quiz, a weekly quiz or a mock test — your results will appear here.</p></div>';
-    } else {
-      html += '<div class="card"><table class="sched-table"><tr><th style="text-align:left;">Test</th><th>Score</th><th>Percentage</th><th>Date</th></tr>' +
-        myResults.map(function (r) {
-          var total = r.total || 0;
-          var pct = total ? Math.round((r.score / total) * 100) : 0;
-          return "<tr><td><b>" + esc(r.title) + "</b><br><span style='color:var(--muted); font-size:0.86rem;'>" + esc(r.subject || "") + "</span></td><td><b>" + r.score + "/" + total + "</b></td><td>" + pct + "%</td><td>" + new Date(r.taken_at).toLocaleDateString() + "</td></tr>";
-        }).join("") + "</table></div>";
-    }
-    $("content").innerHTML = html;
+    var content = $("content");
+    content.innerHTML = backBarHTML() + '<div class="section-title"><h3>My Results</h3></div><div class="card" style="padding:1.2rem;">' + skeletonHTML(3) + "</div>";
     bindBackBar();
+    ensureResults().then(function () {
+      if (currentView !== "results") return;
+      var html = backBarHTML() + '<div class="section-title"><h3>My Results</h3></div>';
+      if (!myResults.length) {
+        html += '<div class="card empty"><h3 style="margin:0 0 0.4rem; color:var(--ink);">No results yet</h3><p style="margin:0;">Attempt a lecture quiz, a weekly quiz or a mock test — your results will appear here.</p></div>';
+      } else {
+        html += '<div class="card"><table class="sched-table"><tr><th style="text-align:left;">Test</th><th>Score</th><th>Percentage</th><th>Date</th></tr>' +
+          myResults.map(function (r) {
+            var total = r.total || 0;
+            var pct = total ? Math.round((r.score / total) * 100) : 0;
+            return "<tr><td><b>" + esc(r.title) + "</b><br><span style='color:var(--muted); font-size:0.86rem;'>" + esc(r.subject || "") + "</span></td><td><b>" + r.score + "/" + total + "</b></td><td>" + pct + "%</td><td>" + new Date(r.taken_at).toLocaleDateString() + "</td></tr>";
+          }).join("") + "</table></div>";
+      }
+      content.innerHTML = html;
+      bindBackBar();
+    });
   }
 
   /* ==================== LEADERBOARD ==================== */
   function renderLeaderboard() {
     var content = $("content");
-    content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading leaderboard…</p></div>';
+    content.innerHTML = backBarHTML() + '<div class="section-title"><h3>Leaderboard</h3></div><div class="card" style="padding:1.2rem;">' + skeletonHTML(4) + "</div>";
     bindBackBar();
     apiOrNull("/api/leaderboard").then(function (rows) {
       rows = rows || [];
+      rows.forEach(function (r) { r._name = r.student_name || r.username || "Student"; });
+      // The current student's best result is pinned at the top.
+      var myBest = null;
+      rows.forEach(function (r) {
+        if (session && r.username && r.username === session.username) {
+          if (!myBest || r.percentage > myBest.percentage || (r.percentage === myBest.percentage && r.score > myBest.score)) myBest = r;
+        }
+      });
+      var myRank = myBest ? (myBest.rank || rows.indexOf(myBest) + 1) : null;
       var html = backBarHTML() + '<div class="section-title"><h3>Leaderboard</h3><span class="chip gold">Based on mock test results</span></div>';
+      if (myBest) {
+        html += '<div class="card you-card"><div style="flex:1; min-width:200px;"><span class="you-label">Your position</span><b>' + esc(myBest._name) + ' <span class="chip gold">You</span></b><span>Rank #' + myRank + " · Best score " + myBest.score + "/" + myBest.total + " · " + myBest.percentage + "% · " + esc(myBest.test || "Mock test") + "</span></div><span class=\"rank-badge top\">#" + myRank + "</span></div>";
+      }
       if (!rows.length) {
         html += '<div class="card empty"><h3 style="margin:0 0 0.4rem; color:var(--ink);">No mock test results yet</h3><p style="margin:0;">Attempt the full mock test to appear on the leaderboard.</p></div>';
       } else {
         html += '<div class="card"><table class="sched-table"><tr><th style="text-align:left;">Rank</th><th style="text-align:left;">Student</th><th>Score</th><th>Percentage</th></tr>' +
           rows.map(function (r, i) {
             var me = session && r.username === session.username;
-            var badge = i === 0 ? "&#129351;" : i === 1 ? "&#129352;" : i === 2 ? "&#129353;" : "#" + (i + 1);
-            return '<tr' + (me ? ' class="me-row"' : "") + "><td><b>" + badge + "</b></td><td><b>" + esc(r.name) + "</b>" + (me ? ' <span class="chip gold">You</span>' : "") + "</td><td><b>" + r.score + "/" + r.total + "</b></td><td>" + r.percentage + "%</td></tr>";
+            var rank = r.rank || (i + 1);
+            var badge = rank === 1 ? "&#129351;" : rank === 2 ? "&#129352;" : rank === 3 ? "&#129353;" : "#" + rank;
+            return '<tr' + (me ? ' class="me-row"' : "") + "><td><b>" + badge + "</b></td><td><b>" + esc(r._name) + "</b>" + (me ? ' <span class="chip gold">You</span>' : "") + "</td><td><b>" + r.score + "/" + r.total + "</b></td><td>" + r.percentage + "%</td></tr>";
           }).join("") + "</table></div>";
       }
       content.innerHTML = html;
@@ -1270,9 +1507,9 @@
   /* ==================== FEE & ADMISSION ==================== */
   function renderFee() {
     var html = backBarHTML() +
-      '<div class="card fee-hero"><div style="display:flex; align-items:center; gap:0.8rem; margin-bottom:0.5rem;"><img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="52" height="52" style="border-radius:50%;" /><div><h3 style="margin:0;">Account Book — Fee &amp; Admission</h3><span style="color:rgba(255,255,255,0.82); font-size:0.9rem;">Your admission record and fee details</span></div></div>' +
-      '<div class="fee-amount">Rs 1,000</div><span style="color:rgba(255,255,255,0.85);">One-time fee for ASF Preparation</span></div>' +
-      '<div class="card" style="margin-bottom:1rem;"><h4 style="margin:0 0 0.8rem;">Your Fee Record</h4><table class="pattern-table">' +
+      '<div class="card fee-hero-light"><div style="display:flex; align-items:center; gap:0.8rem; margin-bottom:0.6rem;"><img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="52" height="52" style="border-radius:50%;" /><div><h3 style="margin:0;">Account Book — Fee &amp; Admission</h3><span style="color:var(--muted); font-size:0.9rem;">Your admission record and fee details</span></div></div>' +
+      '<div class="fee-amount-light">Rs 1,000</div><span style="color:var(--muted);">One-time fee for ASF Preparation</span></div>' +
+      '<div class="help-card"><h4>Your Fee Record</h4><table class="pattern-table">' +
       "<tr><td>Student</td><td><b>" + esc(session.name) + "</b></td></tr>" +
       "<tr><td>Username</td><td>" + esc(session.username) + "</td></tr>" +
       "<tr><td>Course</td><td>" + esc(courseName(session.course)) + "</td></tr>" +
@@ -1280,14 +1517,14 @@
       "<tr><td>Payment Status</td><td><b style='color:var(--green-text);'>" + esc(session.fee_status || "Paid") + "</b></td></tr>" +
       "<tr><td>Payment Method</td><td>" + esc(session.payment_method || "—") + "</td></tr>" +
       "</table></div>" +
-      '<div class="card" style="margin-bottom:1rem;"><h4 style="margin:0 0 0.8rem;">How admission works</h4><ol class="steps-num">' +
+      '<div class="help-card"><h4>How admission works</h4><ol class="steps-num">' +
       "<li>Join the WhatsApp channel of Rozgar Pakistan Update.</li>" +
       "<li>Pay the fee of Rs 1,000 by JazzCash / Easypaisa.</li>" +
       "<li>Share the payment screenshot with the admin on WhatsApp.</li>" +
       "<li>The admin will create your account and send you your email and password.</li>" +
       "<li>Login with your email and password and start learning.</li>" +
       "</ol></div>" +
-      '<div class="card" style="margin-bottom:1rem;"><h4 style="margin:0 0 0.8rem;">Fee Policy</h4><ul class="steps-num">' +
+      '<div class="help-card"><h4>Fee Policy</h4><ul class="steps-num">' +
       "<li>Rs 1,000 is the one-time fee for the complete ASF preparation.</li>" +
       "<li>Lectures, handouts, practice quizzes and mock tests are all included.</li>" +
       "<li>If you have a problem, contact the admin on WhatsApp.</li>" +
@@ -1302,8 +1539,8 @@
   /* ==================== HELP / INSTRUCTIONS ==================== */
   function renderHelp() {
     var html = backBarHTML() +
-      '<div class="card" style="padding:1.4rem 1.6rem; margin-bottom:1rem;"><h3 style="margin:0 0 0.5rem;">Instructions</h3><p style="margin:0; color:var(--ink-2);">Follow these steps to get the most out of your preparation.</p></div>' +
-      '<div class="card" style="padding:1.4rem 1.6rem; margin-bottom:1rem;"><h4 style="margin:0 0 0.8rem;">Daily Routine</h4><ol class="steps-num">' +
+      '<div class="help-card"><h3>Instructions</h3><p>Follow these steps to get the most out of your preparation.</p></div>' +
+      '<div class="help-card"><h4>Daily Routine</h4><ol class="steps-num">' +
       "<li>Login every day and open Lecture Schedule.</li>" +
       "<li>Watch the lecture of the day (one lecture every day).</li>" +
       "<li>Read the handout of that lecture and revise the key points.</li>" +
@@ -1312,14 +1549,14 @@
       "<li>On Sundays, attempt the mock test of the subject.</li>" +
       "<li>At the end, attempt the Full Mock Test (50 MCQs, 30 minutes) and check your result.</li>" +
       "</ol></div>" +
-      '<div class="card" style="padding:1.4rem 1.6rem; margin-bottom:1rem;"><h4 style="margin:0 0 0.8rem;">Quiz Rules</h4><ol class="steps-num">' +
+      '<div class="help-card"><h4>Quiz Rules</h4><ol class="steps-num">' +
       "<li>Each lecture quiz can be attempted only once.</li>" +
       "<li>Select an answer, then press Done to lock it. You cannot change a locked answer.</li>" +
       "<li>Unanswered questions count as wrong.</li>" +
       "<li>When the timer ends, the test submits itself automatically.</li>" +
       "<li>The result shows your score, subject-wise marks and the correct answers.</li>" +
       "</ol></div>" +
-      '<div class="card" style="padding:1.4rem 1.6rem;"><h4 style="margin:0 0 0.8rem;">Contact &amp; Links</h4><p style="margin:0 0 0.5rem;">Rozgar Pakistan Update — WhatsApp Channel: <a href="https://whatsapp.com/channel/0029Vb9YnAnI7Be6HjimDx3p" target="_blank" rel="noopener">Open channel</a></p><p style="margin:0;">Facebook, Instagram and TikTok: @rozgarpakistanupdate</p></div>';
+      '<div class="help-card"><h4>Contact &amp; Links</h4><p>Rozgar Pakistan Update — WhatsApp Channel: <a href="https://whatsapp.com/channel/0029Vb9YnAnI7Be6HjimDx3p" target="_blank" rel="noopener">Open channel</a></p><p>Facebook, Instagram and TikTok: @rozgarpakistanupdate</p></div>';
     $("content").innerHTML = html;
     bindBackBar();
   }
@@ -1330,14 +1567,18 @@
     var content = $("content");
     content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading admin panel…</p></div>';
     bindBackBar();
-    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results")]).then(function (res) {
+    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings")]).then(function (res) {
       var students = res[0] || [];
       var results = res[1] || [];
+      var mockSettings = res[2] || {};
       var html = backBarHTML() + '<div class="section-title"><h3>Admin Panel</h3><span class="chip">' + students.length + " students</span></div>" +
         '<div class="stat-grid three" style="margin-bottom:1rem;">' +
         '<div class="card stat"><span>Total Students</span><b>' + students.length + "</b></div>" +
         '<div class="card stat"><span>Active Accounts</span><b>' + students.filter(function (s) { return s.status === "Active"; }).length + "</b></div>" +
         '<div class="card stat"><span>Mock Tests Taken</span><b>' + results.filter(function (r) { return r.kind === "mock"; }).length + "</b></div></div>" +
+        '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.4rem;">Full Mock Test — Opening Date</h4>' +
+        '<p class="note" style="margin:0 0 0.8rem;">The Full Mock Test stays closed for students until the opening date you set here. Leave the date empty to keep it closed. Students see "Mock test [date] ko open hoga". One attempt per student is enforced by the system.</p>' +
+        '<form id="adminMockForm" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;"><input class="input" id="mockOpenDate" type="date" style="max-width:220px;" value="' + esc(mockSettings.open_date || "") + '" /><button class="btn gold" type="submit">Save Date</button><button class="btn ghost" type="button" id="mockClearDate">Clear — Keep Closed</button><span style="color:var(--muted); font-size:0.9rem;">' + (mockSettings.open_date ? "Currently opens on " + fmtDate(mockSettings.open_date) + "." : "Currently closed — no opening date set.") + "</span></form></div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Student</h4>' +
         '<form id="adminAddForm" class="form-grid"><input class="input" id="admName" placeholder="Full name *" required /><input class="input" id="admUsername" placeholder="Username (no spaces) *" required /><input class="input" id="admEmail" type="email" placeholder="Email" /><input class="input" id="admWhats" placeholder="WhatsApp number" /><input class="input" id="admPass" type="password" placeholder="Password (min 6) *" required /><button class="btn gold" type="submit">Add Student</button></form>' +
         '<p class="note">New accounts are created Active. The student can log in from any device with the username/email and password you set — the account lives in the database, not on one phone.</p></div>' +
@@ -1346,13 +1587,13 @@
           return "<tr><td><b>" + esc(s.name) + "</b>" + (s.whatsapp ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.whatsapp) + "</span>" : "") + "</td><td>" + esc(s.username) + "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.email || "—") + "</span></td><td>" + esc(s.course || "asf") + '</td><td><span class="chip' + (s.status === "Active" ? " gold" : "") + '">' + esc(s.status) + '</span></td><td style="text-align:right;"><button class="btn small ghost" data-toggle-student="' + s.id + '" data-status="' + s.status + '">' + (s.status === "Active" ? "Disable" : "Enable") + '</button> <button class="btn small ghost" data-del-student="' + s.id + '" data-name="' + esc(s.name) + '">Delete</button></td></tr>';
         }).join("") + "</table></div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Assignment</h4>' +
-        '<form id="adminAssignForm" class="form-grid"><input class="input" id="asgTitle" placeholder="Assignment title *" required /><select class="input" id="asgSubject"><option value="">General</option>' + subjects.map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="asgDue" placeholder="Due date (e.g. 20 Dec 2026)" /><input class="input" id="asgFile" placeholder="File link (optional)" /><input class="input" id="asgDetail" placeholder="Details (optional)" /><button class="btn gold" type="submit">Add Assignment</button></form></div>' +
+        '<form id="adminAssignForm" class="form-grid"><input class="input" id="asgTitle" placeholder="Assignment title *" required /><select class="input" id="asgSubject"><option value="">General</option>' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="asgDue" placeholder="Due date (e.g. 20 Dec 2026)" /><input class="input" id="asgFile" placeholder="File link (optional)" /><input class="input" id="asgDetail" placeholder="Details (optional)" /><button class="btn gold" type="submit">Add Assignment</button></form></div>' +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Handout</h4>' +
-        '<form id="adminHandoutForm" class="form-grid"><input class="input" id="hndTitle" placeholder="Handout title *" required /><select class="input" id="hndSubject">' + subjects.map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="hndFile" placeholder="File URL (Drive link) *" required /><button class="btn gold" type="submit">Add Handout</button></form>' +
+        '<form id="adminHandoutForm" class="form-grid"><input class="input" id="hndTitle" placeholder="Handout title *" required /><select class="input" id="hndSubject">' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="hndFile" placeholder="File URL (Drive link) *" required /><button class="btn gold" type="submit">Add Handout</button></form>' +
         '<p class="note">Upload the file to Google Drive and paste the link here — the LMS stores the link, not the file.</p></div>' +
         '<div class="card"><div class="row-head"><h4>Results</h4><button class="btn small gold" id="exportResultsCsv">Download CSV</button></div><table class="sched-table"><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Test</th><th>Score</th><th>Date</th></tr>' +
         (results.slice(0, 50).map(function (r) {
-          return "<tr><td><b>" + esc(r.student_name || r.username || "") + "</b></td><td>" + esc(r.title) + "</td><td><b>" + r.score + "/" + r.total + "</b></td><td>" + new Date(r.taken_at).toLocaleDateString() + "</td></tr>";
+          return "<tr><td><b>" + esc(r.student_name || r.username || "") + "</b></td><td>" + esc(r.test || r.title) + "</td><td><b>" + r.score + "/" + r.total + "</b></td><td>" + new Date(r.taken_at).toLocaleDateString() + "</td></tr>";
         }).join("") || '<tr><td colspan="4" style="color:var(--muted);">No results yet.</td></tr>') + "</table></div>";
       content.innerHTML = html;
       bindBackBar();
@@ -1382,7 +1623,15 @@
         downloadCsv("students.csv", [["Name", "Username", "Email", "Course", "Status", "WhatsApp", "Joined"]].concat(students.map(function (s) { return [s.name, s.username, s.email || "", s.course || "", s.status, s.whatsapp || "", s.created_at || ""]; })));
       });
       $("exportResultsCsv").addEventListener("click", function () {
-        downloadCsv("results.csv", [["Student", "Username", "Test", "Score", "Total", "Date"]].concat(results.map(function (r) { return [r.student_name || "", r.username || "", r.title, r.score, r.total, r.taken_at || ""]; })));
+        downloadCsv("results.csv", [["Student", "Username", "Test", "Score", "Total", "Date"]].concat(results.map(function (r) { return [r.student_name || "", r.username || "", r.test || r.title, r.score, r.total, r.taken_at || ""]; })));
+      });
+      $("adminMockForm").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var d = $("mockOpenDate").value;
+        api("/api/admin/settings", { method: "POST", body: { mock_open_date: d || null } }).then(function () { toast(d ? "Mock test will open on " + fmtDate(d) + "." : "Mock test is closed."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+      });
+      $("mockClearDate").addEventListener("click", function () {
+        api("/api/admin/settings", { method: "POST", body: { mock_open_date: null } }).then(function () { toast("Mock test is closed."); renderAdmin(); }).catch(function (err) { toast(err.message); });
       });
       $("adminAssignForm").addEventListener("submit", function (e) {
         e.preventDefault();
