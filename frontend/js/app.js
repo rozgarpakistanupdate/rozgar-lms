@@ -89,6 +89,13 @@
     SUBJECT_ORDER.forEach(function (id, i) { order[id] = i; });
     return (list || []).slice().sort(function (a, b) {
       return (order[a.id] == null ? 99 : order[a.id]) - (order[b.id] == null ? 99 : order[b.id]);
+    }).map(function (s) {
+      // API counts arrive as strings (Postgres COUNT) — coerce once here so
+      // "+" adds numbers instead of concatenating ("0106666" bug).
+      s.topic_count = Number(s.topic_count) || 0;
+      s.lecture_count = Number(s.lecture_count) || 0;
+      s.mcq_count = Number(s.mcq_count) || 0;
+      return s;
     });
   }
   // Sequential topic locking: topic N opens only when topic N-1 is marked
