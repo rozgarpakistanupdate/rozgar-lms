@@ -1690,5 +1690,17 @@
     window.open(wa ? wa.url : "https://whatsapp.com/channel/0029Vb9YnAnI7Be6HjimDx3p", "_blank", "noopener");
   });
 
+  /* ---------------- PWA: service worker ---------------- */
+  // Registers the offline service worker. Guarded and silent: if the
+  // browser has no service worker support, or registration fails, the
+  // LMS keeps working exactly as before — login never breaks.
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () {
+      try {
+        navigator.serviceWorker.register("sw.js").catch(function () {});
+      } catch (e) {}
+    });
+  }
+
   boot();
 })();
