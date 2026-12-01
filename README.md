@@ -18,7 +18,7 @@ and password.
 | Folder | What it is | Where it runs |
 | --- | --- | --- |
 | `frontend/` | Static site — login, dashboard, courses, lectures, handouts, quizzes, mock test, results, leaderboard, fee page, admin panel | Vercel (free) |
-| `backend/` | Node.js + Express API — login/register (bcrypt + JWT), courses, subjects, quizzes, results, leaderboard, admin | Render (free) |
+| `backend/` | Node.js + Express API — login/register (bcrypt + JWT), courses, subjects, quizzes, results, leaderboard, admin | Vercel (free, serverless) |
 | `supabase/` | `schema.sql` — Postgres tables + all the real content (5 subjects, topics, lectures, notes, 99 ASF Act MCQs, weekly quiz banks, schedule) | Supabase (free) |
 
 All three services have a free tier. No paid plan is needed.
@@ -55,29 +55,31 @@ All three services have a free tier. No paid plan is needed.
    `postgresql://postgres:YOUR-PASSWORD@db.xxxxx.supabase.co:5432/postgres`
    Keep this private — it is the database password.
 
-### Step 3 — Create the free Render backend
+### Step 3 — Create the free Vercel backend
 
-1. Go to https://render.com → **New + → Web Service** → connect your GitHub repo.
+The backend runs as a Vercel serverless function — free on the Hobby plan, no credit card needed. (Render also works, but it asks for a card before the first deploy; Koyeb's free plan is closed to new users since the Mistral acquisition.)
+
+1. Go to https://vercel.com → **Add New → Project** → import the same GitHub repo.
 2. Set **Root Directory** to `backend`.
-3. Build Command: `npm install` — Start Command: `npm start` (both are already in `render.yaml`, so you can also use **New + → Blueprint** and pick the repo — it reads `backend/render.yaml` automatically).
-4. Add these **Environment Variables**:
+3. Add these **Environment Variables**:
    | Variable | Value |
    | --- | --- |
-   | `DATABASE_URL` | The Supabase connection string from Step 2 |
+   | `DATABASE_URL` | The Supabase connection string from Step 2 (use the Transaction pooler URI, port 6543) |
    | `JWT_SECRET` | Any long random text, for example 40+ random letters and numbers |
    | `ADMIN_USER` | `admin` |
    | `ADMIN_PASS` | Choose a strong password for the admin account |
-5. Deploy. When it is live, copy the service URL — it looks like `https://rozgar-lms-backend.onrender.com`.
-   - **Note:** on the free plan, Render sleeps after 15 minutes of no use. The first request after sleeping takes about 30–60 seconds to wake up. That is normal — the LMS still works, it just wakes up slowly the first time.
+4. Deploy. When it is live, copy the project URL — it looks like `https://rozgar-lms-backend.vercel.app`.
+   - **Note:** the API is serverless, so the first request after a while idle takes a few seconds to wake up. That is normal.
+   - **Note:** Vercel's free plan limits a single request to 4.5 MB — keep any screenshot uploaded in the admin panel small (under ~3 MB).
 
 ### Step 4 — Create the free Vercel frontend
 
 1. Go to https://vercel.com → **Add New → Project** → import the same GitHub repo.
 2. Set **Root Directory** to `frontend`.
-3. Before deploying, open `frontend/js/config.js` and paste your Render URL from Step 3:
+3. Before deploying, open `frontend/js/config.js` and paste your backend URL from Step 3:
    ```js
    window.RPU_CONFIG = {
-     API_BASE_URL: "https://rozgar-lms-backend.onrender.com"
+     API_BASE_URL: "https://rozgar-lms-backend.vercel.app"
    };
    ```
    Then commit and push that change to GitHub (Vercel deploys it automatically).
@@ -91,7 +93,7 @@ All three services have a free tier. No paid plan is needed.
 
 ## How auto-deploy works
 
-Push any change to GitHub → Render rebuilds the backend and Vercel rebuilds the frontend automatically. The new version is live in a few minutes. No manual upload, no re-sharing a link — the Vercel link stays the same.
+Push any change to GitHub → Vercel rebuilds the backend and the frontend automatically. The new version is live in a few minutes. No manual upload, no re-sharing a link — the Vercel link stays the same.
 
 ## Run it on your own computer (for testing)
 
@@ -113,7 +115,7 @@ python3 -m http.server 8080
 
 ## Netlify/Sheet version vs GitHub version
 
-| | Netlify + Google Sheet (current) | GitHub + Vercel + Render + Supabase (this version) |
+| | Netlify + Google Sheet (current) | GitHub + Vercel + Supabase (this version) |
 | --- | --- | --- |
 | Student login | Works only on the device where the account was created (browser localStorage) | Works from **any device** — accounts in a real database |
 | Database | Google Sheet + Apps Script | Supabase Postgres (real database) |
@@ -121,13 +123,13 @@ python3 -m http.server 8080
 | Admin | Adds accounts in the browser | Admin panel writes straight to the database |
 | Self-registration | No (admin creates accounts only) | Yes — students can register themselves, or the admin can add them |
 | Quiz results | Stored in the browser / Sheet | Stored in the database — results and leaderboard work across devices |
-| Cost | Free | Free (all three services have a free tier) |
+| Cost | Free | Free (both services have a free tier) |
 | Link for students | https://rozgar-pakistan-update.netlify.app | Your new Vercel link (Step 4) |
 
 ## What could not be replicated from the current LMS
 
 - **The "Backend Settings (Google Sheet Auto-Save)" admin section** — it is specific to the Google Sheet backend. The new version writes straight to Postgres, so there is nothing to auto-save to a Sheet. The admin CSV exports (students / results) are still there.
-- **Admin-uploaded handout files** — the new backend stores only a file URL. Upload the file to Google Drive and paste the link in the admin panel (the form says this). There is no free file storage on the Render free tier.
+- **Admin-uploaded handout files** — the new backend stores only a file URL. Upload the file to Google Drive and paste the link in the admin panel (the form says this). There is no free file storage on the backend.
 - **Payment screenshots** — stored as a base64 image in the database (under 6 MB) instead of a Google Drive folder.
 - **Demo logins** (student@demo.pk / admin@demo.pk) — these do not exist in the live LMS either, so they are not replicated. The admin account is created from the `ADMIN_USER` / `ADMIN_PASS` environment variables on first start.
 - **Non-ASF lecture videos** — the live LMS has no YouTube video for English / Maths / GK / Islamiat lectures (it shows a "video plays here in the live LMS" note). Replicated exactly as-is.
