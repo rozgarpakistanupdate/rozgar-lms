@@ -64,17 +64,6 @@ CREATE TABLE IF NOT EXISTS asf_plan (
   detail text,
   sort   integer NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS schedule_weeks (
-  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  week       text NOT NULL UNIQUE,
-  dates      text,
-  subject_id text REFERENCES subjects(id),
-  days       jsonb NOT NULL DEFAULT '[]'::jsonb,
-  sunday     text,
-  sort       integer NOT NULL DEFAULT 0
-);
-
--- ---------- Subjects, topics, lectures, notes ----------
 CREATE TABLE IF NOT EXISTS subjects (
   id          text PRIMARY KEY,
   code        text NOT NULL,
@@ -86,6 +75,19 @@ CREATE TABLE IF NOT EXISTS subjects (
   icon        text,
   sort        integer NOT NULL DEFAULT 0
 );
+-- NOTE: subjects must be created BEFORE schedule_weeks, because
+-- schedule_weeks has a foreign key REFERENCES subjects(id).
+CREATE TABLE IF NOT EXISTS schedule_weeks (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  week       text NOT NULL UNIQUE,
+  dates      text,
+  subject_id text REFERENCES subjects(id),
+  days       jsonb NOT NULL DEFAULT '[]'::jsonb,
+  sunday     text,
+  sort       integer NOT NULL DEFAULT 0
+);
+
+-- ---------- Topics, lectures, notes ----------
 CREATE TABLE IF NOT EXISTS topics (
   id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   subject_id text NOT NULL REFERENCES subjects(id),
@@ -193,6 +195,13 @@ CREATE TABLE IF NOT EXISTS assignments (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Key/value settings (admin-controlled). mock_open_date = 'YYYY-MM-DD' is the
+-- date the Full Mock Test opens; no row (or an empty value) = closed.
+CREATE TABLE IF NOT EXISTS settings (
+  key   text PRIMARY KEY,
+  value text
+);
+
 -- ============================================================
 -- SEED DATA — exact content of the live LMS (v16)
 -- ============================================================
@@ -224,7 +233,7 @@ INSERT INTO asf_plan (day, title, detail, sort) VALUES ($q$Sat 19 Dec$q$, $q$Ful
 INSERT INTO asf_plan (day, title, detail, sort) VALUES ($q$Sun 20 Dec$q$, $q$Mock Test 2 — Full ASF Act (Q1-Q100)$q$, $q$99 MCQs · 99 marks$q$, 13) ON CONFLICT (day) DO NOTHING;
 
 -- English (ENG101) --
-INSERT INTO subjects (id, code, name, short, description, color, soft, icon, sort) VALUES ($q$english$q$, $q$ENG101$q$, $q$English$q$, $q$Grammar, vocabulary and sentence correction$q$, $q$English is a major part of the ASF written test. This subject covers grammar, vocabulary and sentence correction — the areas where most ASF test questions come from.$q$, $q$#0e5c3b$q$, $q$var(--green-50)$q$, $q$book$q$, 0) ON CONFLICT (id) DO NOTHING;
+INSERT INTO subjects (id, code, name, short, description, color, soft, icon, sort) VALUES ($q$english$q$, $q$ENG101$q$, $q$English$q$, $q$Grammar, vocabulary and sentence correction$q$, $q$English is a major part of the ASF written test. This subject covers grammar, vocabulary and sentence correction — the areas where most ASF test questions come from.$q$, $q$#0e5c3b$q$, $q$var(--green-50)$q$, $q$book$q$, 1) ON CONFLICT (id) DO NOTHING;
 DO $$
 DECLARE tid uuid;
 BEGIN
@@ -303,7 +312,7 @@ INSERT INTO questions (subject_id, topic_id, topic_idx, kind, sort, question, op
 INSERT INTO questions (subject_id, topic_id, topic_idx, kind, sort, question, options, answer, explanation, explanation_ru) VALUES ($q$english$q$, NULL, -1, 'weekly', 9, $q$Choose the correctly spelt word.$q$, $q$["Neccessary", "Necesary", "Necessary", "Necessery"]$q$::jsonb, 2, $q$The correct spelling is N-e-c-e-s-s-a-r-y — 'Necessary'.$q$, NULL) ON CONFLICT (subject_id, kind, topic_idx, sort) DO NOTHING;
 
 -- Mathematics (MTH101) --
-INSERT INTO subjects (id, code, name, short, description, color, soft, icon, sort) VALUES ($q$maths$q$, $q$MTH101$q$, $q$Mathematics$q$, $q$Percentage, average, ratio and basic algebra$q$, $q$Mathematics questions are solved by practice, not by formulas alone. Every topic includes shortcuts and solved examples.$q$, $q$#9a720f$q$, $q$var(--gold-soft)$q$, $q$calc$q$, 1) ON CONFLICT (id) DO NOTHING;
+INSERT INTO subjects (id, code, name, short, description, color, soft, icon, sort) VALUES ($q$maths$q$, $q$MTH101$q$, $q$Mathematics$q$, $q$Percentage, average, ratio and basic algebra$q$, $q$Mathematics questions are solved by practice, not by formulas alone. Every topic includes shortcuts and solved examples.$q$, $q$#9a720f$q$, $q$var(--gold-soft)$q$, $q$calc$q$, 3) ON CONFLICT (id) DO NOTHING;
 DO $$
 DECLARE tid uuid;
 BEGIN
@@ -461,7 +470,7 @@ INSERT INTO questions (subject_id, topic_id, topic_idx, kind, sort, question, op
 INSERT INTO questions (subject_id, topic_id, topic_idx, kind, sort, question, options, answer, explanation, explanation_ru) VALUES ($q$gk$q$, NULL, -1, 'weekly', 9, $q$The headquarters of the United Nations is located in:$q$, $q$["Geneva", "London", "New York", "Paris"]$q$::jsonb, 2, $q$The UNO headquarters is in New York, USA.$q$, NULL) ON CONFLICT (subject_id, kind, topic_idx, sort) DO NOTHING;
 
 -- Islamiat (ISL101) --
-INSERT INTO subjects (id, code, name, short, description, color, soft, icon, sort) VALUES ($q$islamiat$q$, $q$ISL101$q$, $q$Islamiat$q$, $q$Quran, Seerat-e-Nabi (PBUH) and Islamic history$q$, $q$Quran and Sunnah, Seerat-e-Nabi (PBUH), Ghazwat and Islamic history — the questions that appear in almost every competitive test.$q$, $q$#0c4a30$q$, $q$var(--green-50)$q$, $q$moon$q$, 3) ON CONFLICT (id) DO NOTHING;
+INSERT INTO subjects (id, code, name, short, description, color, soft, icon, sort) VALUES ($q$islamiat$q$, $q$ISL101$q$, $q$Islamiat$q$, $q$Quran, Seerat-e-Nabi (PBUH) and Islamic history$q$, $q$Quran and Sunnah, Seerat-e-Nabi (PBUH), Ghazwat and Islamic history — the questions that appear in almost every competitive test.$q$, $q$#0c4a30$q$, $q$var(--green-50)$q$, $q$moon$q$, 4) ON CONFLICT (id) DO NOTHING;
 DO $$
 DECLARE tid uuid;
 BEGIN
@@ -540,7 +549,7 @@ INSERT INTO questions (subject_id, topic_id, topic_idx, kind, sort, question, op
 INSERT INTO questions (subject_id, topic_id, topic_idx, kind, sort, question, options, answer, explanation, explanation_ru) VALUES ($q$islamiat$q$, NULL, -1, 'weekly', 9, $q$In which city was the Holy Prophet (PBUH) born?$q$, $q$["Madina", "Taif", "Makkah", "Jerusalem"]$q$::jsonb, 2, $q$The Holy Prophet (PBUH) was born in Makkah.$q$, NULL) ON CONFLICT (subject_id, kind, topic_idx, sort) DO NOTHING;
 
 -- ASF Act (ASF101) --
-INSERT INTO subjects (id, code, name, short, description, color, soft, icon, sort) VALUES ($q$asf$q$, $q$ASF101$q$, $q$ASF Act$q$, $q$ASF Act 1975 - complete 100 MCQs video series$q$, $q$The complete ASF Act 1975, taught through the 100-MCQ video series of Educate Pakistan with Muhammad Nasir: 9 lectures (Q1-Q100), a handout and a quiz with every lecture, the full 100-MCQ video, and two Sunday mock tests. ASF Act is completed first, from 7 to 20 December 2026.$q$, $q$#0a3524$q$, $q$var(--green-100)$q$, $q$shield$q$, 4) ON CONFLICT (id) DO NOTHING;
+INSERT INTO subjects (id, code, name, short, description, color, soft, icon, sort) VALUES ($q$asf$q$, $q$ASF101$q$, $q$ASF Act$q$, $q$ASF Act 1975 - complete 100 MCQs video series$q$, $q$The complete ASF Act 1975, taught through the 100-MCQ video series of Educate Pakistan with Muhammad Nasir: 9 lectures (Q1-Q100), a handout and a quiz with every lecture, the full 100-MCQ video, and two Sunday mock tests. ASF Act is completed first, from 7 to 20 December 2026.$q$, $q$#0a3524$q$, $q$var(--green-100)$q$, $q$shield$q$, 0) ON CONFLICT (id) DO NOTHING;
 DO $$
 DECLARE tid uuid;
 BEGIN
