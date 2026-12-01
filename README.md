@@ -32,6 +32,58 @@ All three services have a free tier. No paid plan is needed.
 - My Results, Leaderboard, Fee & Admission page (Rs 1,000 — kept exactly as in the live LMS), Admin Panel (add student, on/off access)
 - Lecture Schedule: ASF Act first (7–20 Dec 2026), then one subject per week, Sunday mock tests
 
+## Updates — 1 December 2026 (student feedback round)
+
+Implemented from the user's detailed feedback. No seeded content was changed
+— only display order, UI, speed and access rules.
+
+- **Subject order everywhere** (course view, subject lists, handouts, admin
+  dropdowns): 1. ASF Act, 2. English, 3. General Knowledge, 4. Mathematics,
+  5. Islamiat. The Lecture Schedule keeps its chronological week order
+  (ASF Act 7–20 Dec, then English, Maths, GK, Islamiat by week) because
+  reordering it by subject would scramble the dates.
+- **Course view redesigned**: hero banner, overall progress bar, numbered
+  subject cards (01–05) with per-subject progress and a "Continue here" chip
+  on the first unfinished subject.
+- **Speed**: subject detail now runs 5 DB queries instead of 1 + 1 + 3×N
+  (lectures/notes/MCQ counts fetched in bulk, in parallel); login loads only
+  the essentials in parallel and lazy-loads schedule, attempts and results;
+  course/subject/handout/results views show loading skeletons while fetching.
+- **Video lectures**: ASF lectures (the only ones with a YouTube ID) now play
+  **inline** in the LMS via an embedded player; other lectures show an
+  honest "video not added yet" message instead of the old "Unlisted on
+  YouTube" dialog. The embedded player is cleared on modal close so audio
+  stops.
+- **Handouts**: the list no longer fetches full handout content — content
+  loads only when a handout is opened; handouts are grouped per subject and
+  topic in the same order as the lectures, and admin-uploaded handouts are
+  slotted under their topic.
+- **Quiz UI redesigned in QuizWing style**: cream background, dark green +
+  yellow, "Question x of y" progress bar, big centred question, options as
+  large tappable cards, dot navigation, and a clean result screen with a
+  score ring and per-question review.
+- **Quiz return**: leaving or finishing a quiz returns to the topic/quiz
+  list the student came from — never the dashboard.
+- **Sequential topic locking**: a topic stays locked until the previous one
+  is marked complete ("Upar wale topics pehle complete karo"). Enforced in
+  the frontend (lectures, handouts, quizzes) and guarded on the backend
+  (`POST /api/progress`, quiz fetches, `POST /api/results`).
+- **Full Mock Test**: one attempt only, enforced on the backend
+  (`GET /api/mock` 403s when already attempted). It is **closed by
+  default** until an admin sets an opening date in the Admin Panel
+  (`POST /api/admin/settings`, `mock_open_date`); students see
+  "Mock test [date] ko open hoga" (or "abhi band hai" when no date is set).
+- **Leaderboard**: names render (fixed the `student_name` vs `name` bug);
+  the current student is pinned in a "You" card at the top and highlighted
+  in the table.
+- **Account Book + Instructions**: redesigned as clean light cards with
+  better spacing/typography. The Rs 1,000 fee text is unchanged.
+- **Light theme only**: the OS dark-mode override was removed; the whole LMS
+  is now consistently cream/white + dark green + yellow.
+- **Session persistence**: the token is cleared only on a real 401/403;
+  cold-start timeouts retry once and keep the session instead of logging
+  the student out.
+
 ## Deploy in 5 steps
 
 ### Step 1 — Put it on GitHub
