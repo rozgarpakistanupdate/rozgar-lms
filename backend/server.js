@@ -23,7 +23,13 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
 
-const SUBJECT_ORDER = ["english", "maths", "gk", "islamiat", "asf"];
+// Display order of subjects everywhere (course view, handouts, mock test):
+// 1. ASF Act, 2. English, 3. General Knowledge, 4. Mathematics, 5. Islamiat.
+// The seed data keeps its own `sort` values; the API orders by this list so
+// the live database needs no data migration.
+const SUBJECT_ORDER = ["asf", "english", "gk", "maths", "islamiat"];
+const SUBJECT_ORDER_SQL =
+  "CASE s.id WHEN 'asf' THEN 0 WHEN 'english' THEN 1 WHEN 'gk' THEN 2 WHEN 'maths' THEN 3 WHEN 'islamiat' THEN 4 ELSE 5 END";
 
 // ---------- helpers ----------
 function stripAnswers(rows) {
@@ -42,6 +48,59 @@ async function getWeeklyBank(subjectId) {
     [subjectId]
   );
   return rows;
+}
+
+// ---------- settings ----------
+// Key/value settings (e.g. mock_open_date). The table is created on first
+// boot if it is missing, so a fresh deploy works without a migration.
+async function initSettings() {
+  try {
+    await db.query("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)");
+  } catch (e) {
+    console.log("Settings table init skipped:", e.message);
+  }
+}
+async function getSetting(key) {
+  const { rows } = await db.query("SELECT value FROM settings WHERE key = $1", [key]);
+  return rows.length ? rows[0].value : null;
+}
+
+// ---------- sequential topic locking ----------
+// Topic N is open only when topic N-1 is marked complete, or when the topic
+// itself is already complete. Topic 0 is always open.
+async function isTopicUnlocked(studentId, subjectId, topicIdx) {
+  if (+topicIdx <= 0) return true;
+  const { rows } = await db.query(
+    "SELECT topic_idx, done FROM progress WHERE student_id = $1 AND subject_id = $2 AND topic_idx IN ($3, $4)",
+    [studentId, subjectId, +topicIdx, +topicIdx - 1]
+  );
+  const done = {};
+  rows.forEach((r) => {
+    done[r.topic_idx] = r.done;
+  });
+  return !!done[+topicIdx] || !!done[+topicIdx - 1];
+}
+function lockError() {
+  return { error: "Pehle upar wala topic complete karo — complete the previous topic first." };
+}
+
+// ---------- full mock test gating ----------
+// The Full Mock Test stays closed until the admin sets an opening date
+// (settings key mock_open_date, 'YYYY-MM-DD'; no row = closed), and each
+// student gets exactly one attempt.
+async function mockStatus(studentId) {
+  const openDate = await getSetting("mock_open_date");
+  let attempted = false;
+  if (studentId) {
+    const prev = await db.query(
+      "SELECT id FROM quiz_attempts WHERE student_id = $1 AND quiz_key = 'mock:full' LIMIT 1",
+      [studentId]
+    );
+    attempted = prev.rows.length > 0;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const isOpen = !!openDate && openDate <= today;
+  return { open_date: openDate, is_open: isOpen, attempted };
 }
 
 // ---------- public ----------
@@ -140,6 +199,32 @@ app.get("/api/schedule", async (req, res) => {
   res.json({ asf_plan: plan.rows, weeks: weeks.rows });
 });
 
+// Full Mock Test status for the logged-in student: opening date, whether it
+// is open today, and whether this student already attempted it.
+app.get("/api/settings/mock", authRequired, async (req, res) => {
+  res.json(await mockStatus(req.user.id));
+});
+
+// Admin: read / set the Full Mock Test opening date. An empty date clears it
+// and the mock test stays closed until a date is set.
+app.get("/api/admin/settings", authRequired, adminRequired, async (req, res) => {
+  res.json({ mock_open_date: await getSetting("mock_open_date") });
+});
+
+app.post("/api/admin/settings", authRequired, adminRequired, async (req, res) => {
+  const { mock_open_date } = req.body || {};
+  const val =
+    mock_open_date && /^\d{4}-\d{2}-\d{2}$/.test(mock_open_date) ? mock_open_date : null;
+  if (mock_open_date && !val) {
+    return res.status(400).json({ error: "Date must be YYYY-MM-DD." });
+  }
+  await db.query(
+    "INSERT INTO settings (key, value) VALUES ('mock_open_date', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+    [val]
+  );
+  res.json({ mock_open_date: val });
+});
+
 // ---------- student (logged in) ----------
 app.get("/api/me", authRequired, async (req, res) => {
   const { rows } = await db.query("SELECT * FROM students WHERE id = $1", [req.user.id]);
@@ -153,7 +238,7 @@ app.get("/api/subjects", authRequired, async (req, res) => {
        (SELECT COUNT(*) FROM topics t WHERE t.subject_id = s.id) AS topic_count,
        (SELECT COUNT(*) FROM lectures l JOIN topics t ON t.id = l.topic_id WHERE t.subject_id = s.id) AS lecture_count,
        (SELECT COUNT(*) FROM questions q WHERE q.subject_id = s.id AND q.kind = 'lecture') AS mcq_count
-     FROM subjects s ORDER BY s.sort`
+     FROM subjects s ORDER BY ${SUBJECT_ORDER_SQL}`
   );
   res.json(rows);
 });
@@ -166,20 +251,46 @@ app.get("/api/subjects/:id", authRequired, async (req, res) => {
     "SELECT id, idx, title, topic_date FROM topics WHERE subject_id = $1 ORDER BY idx",
     [subject.id]
   );
-  for (const t of topics.rows) {
-    t.lectures = (await db.query(
-      "SELECT idx, title, duration, youtube_id FROM lectures WHERE topic_id = $1 ORDER BY idx",
-      [t.id]
-    )).rows;
-    t.notes = (await db.query(
-      "SELECT idx, text_en, text_ru FROM notes WHERE topic_id = $1 ORDER BY idx",
-      [t.id]
-    )).rows;
-    t.mcq_count = (await db.query(
-      "SELECT COUNT(*) AS c FROM questions WHERE topic_id = $1 AND kind = 'lecture'",
-      [t.id]
-    )).rows[0].c;
-  }
+  // One bulk query per related table, run in parallel — the old code did 3
+  // sequential round-trips per topic (lectures, notes, MCQ count), i.e. 30+
+  // queries for a 10-topic subject, which is why the course page loaded so
+  // slowly. This is 5 queries total no matter how many topics there are.
+  const [lectures, notes, counts] = await Promise.all([
+    db.query(
+      `SELECT l.topic_id, l.idx, l.title, l.duration, l.youtube_id FROM lectures l
+       JOIN topics t ON t.id = l.topic_id WHERE t.subject_id = $1 ORDER BY t.idx, l.idx`,
+      [subject.id]
+    ),
+    db.query(
+      `SELECT n.topic_id, n.idx, n.text_en, n.text_ru FROM notes n
+       JOIN topics t ON t.id = n.topic_id WHERE t.subject_id = $1 ORDER BY t.idx, n.idx`,
+      [subject.id]
+    ),
+    db.query(
+      "SELECT topic_id, COUNT(*) AS c FROM questions WHERE subject_id = $1 AND kind = 'lecture' GROUP BY topic_id",
+      [subject.id]
+    ),
+  ]);
+  const byTopic = {};
+  topics.rows.forEach((t) => {
+    t.lectures = [];
+    t.notes = [];
+    t.mcq_count = 0;
+    byTopic[t.id] = t;
+  });
+  lectures.rows.forEach((l) => {
+    if (byTopic[l.topic_id]) {
+      byTopic[l.topic_id].lectures.push({ idx: l.idx, title: l.title, duration: l.duration, youtube_id: l.youtube_id });
+    }
+  });
+  notes.rows.forEach((n) => {
+    if (byTopic[n.topic_id]) {
+      byTopic[n.topic_id].notes.push({ idx: n.idx, text_en: n.text_en, text_ru: n.text_ru });
+    }
+  });
+  counts.rows.forEach((c) => {
+    if (byTopic[c.topic_id]) byTopic[c.topic_id].mcq_count = +c.c;
+  });
   subject.topics = topics.rows;
   res.json(subject);
 });
@@ -203,6 +314,9 @@ app.get("/api/quizzes/weekly", authRequired, async (req, res) => {
 
 app.get("/api/quizzes/lecture", authRequired, async (req, res) => {
   const { subject, topic, lecture } = req.query;
+  if (!(await isTopicUnlocked(req.user.id, subject, +topic))) {
+    return res.status(403).json(lockError());
+  }
   const bank = await getWeeklyBank(subject);
   if (!bank.length) return res.status(404).json({ error: "No questions for this subject." });
   // Lecture number across the subject (same counting as the current LMS).
@@ -226,6 +340,9 @@ app.get("/api/quizzes/lecture", authRequired, async (req, res) => {
 // ASF lecture quiz: the topic's own MCQs.
 app.get("/api/quizzes/asf-lecture", authRequired, async (req, res) => {
   const topic = +req.query.topic;
+  if (!(await isTopicUnlocked(req.user.id, "asf", topic))) {
+    return res.status(403).json(lockError());
+  }
   const { rows } = await db.query(
     "SELECT * FROM questions WHERE subject_id = 'asf' AND kind = 'lecture' AND topic_idx = $1 ORDER BY sort",
     [topic]
@@ -246,7 +363,19 @@ app.get("/api/quizzes/asf-mock", authRequired, async (req, res) => {
 });
 
 // Full mock test: 10 questions from each of the 5 subjects = 50 MCQs, 30 minutes.
+// Closed until the admin sets an opening date, and one attempt only.
 app.get("/api/mock", authRequired, async (req, res) => {
+  const status = await mockStatus(req.user.id);
+  if (status.attempted) {
+    return res.status(400).json({ error: "You have already attempted the Full Mock Test. One attempt only." });
+  }
+  if (!status.is_open) {
+    return res.status(403).json({
+      error: status.open_date
+        ? "The Full Mock Test opens on " + status.open_date + "."
+        : "The Full Mock Test is closed. The admin will announce the opening date.",
+    });
+  }
   const questions = [];
   for (const s of SUBJECT_ORDER) {
     const bank = await getWeeklyBank(s);
@@ -265,6 +394,17 @@ app.post("/api/results", authRequired, async (req, res) => {
     }
     // One attempt only for lecture quizzes.
     if (quiz_key) {
+      // A locked topic cannot be submitted even by calling the API directly.
+      let lockCheck = null;
+      if (quiz_key.startsWith("lec:")) {
+        const parts = quiz_key.split(":");
+        lockCheck = { subject: parts[1], topic: +parts[2] };
+      } else if (quiz_key.startsWith("asflec:")) {
+        lockCheck = { subject: "asf", topic: +quiz_key.split(":")[1] };
+      }
+      if (lockCheck && !(await isTopicUnlocked(req.user.id, lockCheck.subject, lockCheck.topic))) {
+        return res.status(403).json(lockError());
+      }
       const prev = await db.query(
         "SELECT id FROM quiz_attempts WHERE student_id = $1 AND quiz_key = $2 LIMIT 1",
         [req.user.id, quiz_key]
@@ -335,7 +475,7 @@ app.get("/api/results/mine", authRequired, async (req, res) => {
 
 app.get("/api/leaderboard", authRequired, async (req, res) => {
   const { rows } = await db.query(
-    `SELECT r.id, r.student_id, s.name AS student_name, r.kind, r.subject, r.title AS test,
+    `SELECT r.id, r.student_id, s.name AS student_name, s.username AS username, r.kind, r.subject, r.title AS test,
             r.score, r.total, r.percentage, r.taken_at,
             RANK() OVER (ORDER BY r.percentage DESC, r.score DESC, r.taken_at ASC) AS rank
      FROM results r JOIN students s ON s.id = r.student_id
@@ -356,6 +496,10 @@ app.get("/api/progress", authRequired, async (req, res) => {
 
 app.post("/api/progress", authRequired, async (req, res) => {
   const { subject, topic, done } = req.body || {};
+  // Marking a topic complete is also locked: the previous topic must be done.
+  if (done && !(await isTopicUnlocked(req.user.id, subject, +topic))) {
+    return res.status(403).json(lockError());
+  }
   await db.query(
     `INSERT INTO progress (student_id, subject_id, topic_idx, done)
      VALUES ($1, $2, $3, $4)
@@ -469,7 +613,7 @@ app.delete("/api/admin/students/:id", authRequired, adminRequired, async (req, r
 
 app.get("/api/admin/results", authRequired, adminRequired, async (req, res) => {
   const { rows } = await db.query(
-    `SELECT r.id, s.name AS student_name, s.email, r.kind, r.subject, r.title AS test,
+    `SELECT r.id, s.name AS student_name, s.username AS username, s.email, r.kind, r.subject, r.title AS test,
             r.score, r.total, r.percentage, r.taken_at
      FROM results r JOIN students s ON s.id = r.student_id
      ORDER BY r.taken_at DESC LIMIT 500`
@@ -544,10 +688,12 @@ if (require.main === module) {
   const PORT = process.env.PORT || 3000;
   app.listen(PORT, async () => {
     console.log("Rozgar LMS API listening on port " + PORT);
+    await initSettings();
     await ensureAdmin();
   });
 } else {
   // Required as a module (Vercel serverless, api/index.js): bootstrap on cold start.
+  initSettings();
   ensureAdmin();
 }
 
