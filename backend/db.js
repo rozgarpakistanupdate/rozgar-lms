@@ -4,7 +4,7 @@ require("dotenv").config();
 const { Pool } = require("pg");
 
 if (!process.env.DATABASE_URL) {
-  console.warn("[db] WARNING: DATABASE_URL is not set. Set it in .env (local) or in Render env vars.");
+  console.warn("[db] WARNING: DATABASE_URL is not set. Set it in .env (local) or in your host's env vars.");
 }
 
 const pool = new Pool({

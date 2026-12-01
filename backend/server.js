@@ -1,5 +1,5 @@
 // Rozgar Pakistan Update LMS — backend API
-// Express + Postgres (Supabase). Free tiers only: Render (web service) + Supabase.
+// Express + Postgres (Supabase). Free tiers only: Vercel (serverless API + frontend) + Supabase.
 // Run locally:  npm install && npm start   (needs DATABASE_URL in .env)
 //
 // Auth is plain username/password with bcrypt + JWT — no Supabase Auth —
@@ -103,6 +103,7 @@ app.post("/api/auth/login", async (req, res) => {
     if (!identifier || !password) {
       return res.status(400).json({ error: "Enter your email/username and password." });
     }
+    await ensureAdmin();
     const row = await findByLogin(identifier.trim());
     if (!row || !(await checkPassword(password, row.password_hash))) {
       return res.status(401).json({ error: "Wrong email/username or password." });
@@ -507,24 +508,47 @@ app.delete("/api/admin/handouts/:id", authRequired, adminRequired, async (req, r
   res.json({ ok: true });
 });
 
-// ---------- start ----------
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, async () => {
-  console.log("Rozgar LMS API listening on port " + PORT);
-  // Make sure the admin account exists (from ADMIN_USER / ADMIN_PASS).
-  try {
-    const adminUser = process.env.ADMIN_USER || "admin";
-    const { rows } = await db.query("SELECT id FROM students WHERE lower(username) = lower($1) LIMIT 1", [adminUser]);
-    if (!rows.length) {
-      const hash = await hashPassword(process.env.ADMIN_PASS || "admin123");
-      await db.query(
-        `INSERT INTO students (name, username, email, password_hash, role, course, status, fee, joined)
-         VALUES ($1, $2, '', $3, 'admin', 'asf', 'Active', 0, CURRENT_DATE)`,
-        ["Admin — Rozgar Pakistan Update", adminUser, hash]
-      );
-      console.log("Admin account created:", adminUser);
-    }
-  } catch (e) {
-    console.log("Admin auto-create skipped (DB may not be seeded yet):", e.message);
+// ---------- admin bootstrap ----------
+// Makes sure the admin account exists (from ADMIN_USER / ADMIN_PASS).
+// Idempotent and safe to run on every cold start and on every login.
+let adminPromise = null;
+function ensureAdmin() {
+  if (!adminPromise) {
+    adminPromise = (async () => {
+      try {
+        const adminUser = process.env.ADMIN_USER || "admin";
+        const { rows } = await db.query("SELECT id FROM students WHERE lower(username) = lower($1) LIMIT 1", [adminUser]);
+        if (!rows.length) {
+          const hash = await hashPassword(process.env.ADMIN_PASS || "admin123");
+          await db.query(
+            `INSERT INTO students (name, username, email, password_hash, role, course, status, fee, joined)
+             VALUES ($1, $2, '', $3, 'admin', 'asf', 'Active', 0, CURRENT_DATE)
+             ON CONFLICT (username) DO NOTHING`,
+            ["Admin — Rozgar Pakistan Update", adminUser, hash]
+          );
+          console.log("Admin account created:", adminUser);
+        }
+      } catch (e) {
+        // DB may not be reachable/seeded yet; the request will surface the real error.
+        console.log("Admin auto-create skipped:", e.message);
+        adminPromise = null; // allow a retry on the next login
+      }
+    })();
   }
-});
+  return adminPromise;
+}
+
+// ---------- start ----------
+// Direct run (npm start, local or a normal host): start the HTTP server.
+if (require.main === module) {
+  const PORT = process.env.PORT || 3000;
+  app.listen(PORT, async () => {
+    console.log("Rozgar LMS API listening on port " + PORT);
+    await ensureAdmin();
+  });
+} else {
+  // Required as a module (Vercel serverless, api/index.js): bootstrap on cold start.
+  ensureAdmin();
+}
+
+module.exports = app;
