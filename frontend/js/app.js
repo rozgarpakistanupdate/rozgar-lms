@@ -1,0 +1,1438 @@
+/* ============================================================================
+   Rozgar Pakistan Update LMS — frontend app (GitHub / Vercel version)
+   Same look and content as the live LMS (v16), but every login and every
+   piece of data goes through the backend API — nothing is stored in
+   localStorage except the login token. That is what fixes the old problem:
+   in the Netlify version accounts lived in the browser, so a student could
+   only log in on the device where the admin created the account. Here the
+   accounts live in Postgres (Supabase), so login works from any device.
+   ============================================================================ */
+(function () {
+  "use strict";
+
+  var API = (window.RPU_CONFIG && window.RPU_CONFIG.API_BASE_URL) || "";
+  API = API.replace(/\/+$/, "");
+  var TOKEN_KEY = "rpu_lms_token_v1";
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function toast(msg) {
+    var t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { t.classList.remove("show"); }, 3200);
+  }
+  function fmtTime(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    var m = Math.floor(sec / 60), s = sec % 60;
+    return (m < 10 ? "0" + m : m) + ":" + (s < 10 ? "0" + s : s);
+  }
+
+  /* ---------------- API client ---------------- */
+  function getToken() { try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; } }
+  function setToken(t) { try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = { "Content-Type": "application/json" };
+    var token = getToken();
+    if (token) headers.Authorization = "Bearer " + token;
+    return fetch(API + path, {
+      method: opts.method || "GET",
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) {
+          var err = new Error((j && j.error) || ("Request failed (" + r.status + ")"));
+          err.status = r.status;
+          throw err;
+        }
+        return j;
+      });
+    });
+  }
+
+  function apiOrNull(path) {
+    return api(path).catch(function () { return null; });
+  }
+
+  /* ---------------- session / cached data ---------------- */
+  var session = null;          // logged-in user (from /api/me)
+  var subjects = [];           // subject list
+  var subjectCache = {};       // subject detail by id
+  var courses = [];
+  var socials = [];
+  var announcements = [];
+  var scheduleData = null;
+  var progress = {};           // "subjectId-topicIdx" -> true
+  var attempts = {};           // quiz_key -> {score, total}
+  var myResults = [];
+  var currentView = "dashboard";
+  var currentSubject = null;
+  var lastSubject = null; // subject id of the subject view currently shown
+  var subjectTab = "overview";
+  var navStack = [];
+
+  function courseName(id) {
+    var c = courses.filter(function (x) { return x.id === id; })[0];
+    return c ? c.name : "ASF Preparation";
+  }
+
+  function subjectProgress(s) {
+    if (!s.topics) return 0;
+    var done = 0;
+    s.topics.forEach(function (t, i) { if (progress[s.id + "-" + i]) done++; });
+    return s.topics.length ? Math.round((done / s.topics.length) * 100) : 0;
+  }
+
+  function totalLectures() {
+    return subjects.reduce(function (n, s) {
+      return n + (s.lecture_count || 0);
+    }, 0);
+  }
+
+  /* ---------------- login / register ---------------- */
+  function showError(el, msg) {
+    if (!el) return;
+    if (msg) { el.textContent = msg; el.classList.remove("hidden"); }
+    else { el.textContent = ""; el.classList.add("hidden"); }
+  }
+
+  function bindEye(btnId, inputId) {
+    var b = $(btnId), inp = $(inputId);
+    if (!b || !inp) return;
+    b.addEventListener("click", function () {
+      inp.type = inp.type === "password" ? "text" : "password";
+    });
+  }
+  bindEye("loginEye", "loginPassword");
+  bindEye("regEye", "regPassword");
+
+  $("showRegister").addEventListener("click", function (e) {
+    e.preventDefault();
+    $("loginWrap").classList.add("hidden");
+    $("registerWrap").classList.remove("hidden");
+  });
+  $("showLogin").addEventListener("click", function (e) {
+    e.preventDefault();
+    $("registerWrap").classList.add("hidden");
+    $("loginWrap").classList.remove("hidden");
+  });
+
+  $("loginForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var id = $("loginEmail").value.trim();
+    var pw = $("loginPassword").value;
+    if (!id || !pw) { showError($("loginError"), "Enter your email/username and password."); return; }
+    if (!API) { showError($("loginError"), "Backend is not set up yet — set the API URL in js/config.js (see README)."); return; }
+    showError($("loginError"), null);
+    api("/api/auth/login", { method: "POST", body: { identifier: id, password: pw } })
+      .then(function (j) {
+        setToken(j.token);
+        session = j.user;
+        enterApp();
+      })
+      .catch(function (err) { showError($("loginError"), err.message); });
+  });
+
+  $("registerForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var name = $("regName").value.trim();
+    var username = $("regUsername").value.trim();
+    var email = $("regEmail").value.trim();
+    var whatsapp = $("regWhats").value.trim();
+    var pw = $("regPassword").value;
+    var pw2 = $("regPassword2").value;
+    if (!name || !username || !pw) { showError($("registerError"), "Name, username and password are required."); return; }
+    if (/\s/.test(username)) { showError($("registerError"), "Username cannot contain spaces — choose another username."); return; }
+    if (pw.length < 6) { showError($("registerError"), "Password must be at least 6 characters."); return; }
+    if (pw !== pw2) { showError($("registerError"), "Passwords do not match."); return; }
+    if (!API) { showError($("registerError"), "Backend is not set up yet — set the API URL in js/config.js (see README)."); return; }
+    showError($("registerError"), null);
+    api("/api/auth/register", { method: "POST", body: { name: name, username: username, email: email, whatsapp: whatsapp, course: "asf", password: pw } })
+      .then(function (j) {
+        setToken(j.token);
+        session = j.user;
+        toast("Account created — welcome, " + session.name + "!");
+        enterApp();
+      })
+      .catch(function (err) { showError($("registerError"), err.message); });
+  });
+
+  $("logoutBtn").addEventListener("click", function () {
+    setToken("");
+    session = null;
+    $("appView").classList.add("hidden");
+    $("loginView").classList.remove("hidden");
+    $("loginPassword").value = "";
+  });
+
+  /* ---------------- boot ---------------- */
+  function loadSocials() {
+    apiOrNull("/api/socials").then(function (rows) {
+      socials = rows || [];
+      var box = $("loginSocial");
+      if (box) {
+        box.innerHTML = socials.map(function (s) {
+          return '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.label) + "</a>";
+        }).join("");
+      }
+    });
+  }
+
+  function enterApp() {
+    $("loginView").classList.add("hidden");
+    $("appView").classList.remove("hidden");
+    $("userName").textContent = session.name;
+    $("userRole").textContent = session.role === "admin" ? "Admin" : "Student";
+    $("userAvatar").textContent = (session.name || "S").trim().charAt(0).toUpperCase();
+    if (session.role === "admin") $("navAdmin").classList.remove("hidden");
+    else $("navAdmin").classList.add("hidden");
+    // Load everything the app needs, then open the dashboard.
+    Promise.all([
+      apiOrNull("/api/subjects").then(function (r) { subjects = r || []; }),
+      apiOrNull("/api/courses").then(function (r) { courses = r || []; }),
+      apiOrNull("/api/announcements").then(function (r) { announcements = r || []; }),
+      apiOrNull("/api/schedule").then(function (r) { scheduleData = r; }),
+      apiOrNull("/api/progress").then(function (r) {
+        progress = {};
+        (r || []).forEach(function (p) { if (p.done) progress[p.subject_id + "-" + p.topic_idx] = true; });
+      }),
+      apiOrNull("/api/attempts").then(function (r) {
+        attempts = {};
+        (r || []).forEach(function (a) { attempts[a.quiz_key] = a; });
+      }),
+      apiOrNull("/api/results/mine").then(function (r) { myResults = r || []; }),
+    ]).then(function () { showView("dashboard"); });
+  }
+
+  function boot() {
+    loadSocials();
+    if (!API || API.indexOf("YOUR-BACKEND") >= 0) {
+      $("backendNote").innerHTML = "Backend not connected yet — set the API URL in <b>js/config.js</b> (see README step 3).";
+      return;
+    }
+    var token = getToken();
+    if (!token) return; // stay on the login page
+    api("/api/me")
+      .then(function (u) { session = u; enterApp(); })
+      .catch(function () { setToken(""); /* stay on login */ });
+  }
+
+  /* ---------------- navigation ---------------- */
+  var TITLES = { dashboard: "Dashboard", subjects: "My Courses", subject: "Course", schedule: "Lecture Schedule", assignments: "Assignments & Tasks", handouts: "Handouts / Downloads", mock: "Full Mock Test", results: "My Results", leaderboard: "Leaderboard", fee: "Account Book — Fee & Admission", help: "Instructions", admin: "Admin Panel", quiz: "Quiz" };
+
+  $("sideNav").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-nav]");
+    if (!b) return;
+    showView(b.getAttribute("data-nav"));
+    closeSidebarMobile();
+  });
+  $("menuBtn").addEventListener("click", function () {
+    $("sidebar").classList.add("open");
+    $("scrim").classList.add("show");
+  });
+  function closeSidebarMobile() {
+    $("sidebar").classList.remove("open");
+    $("scrim").classList.remove("show");
+  }
+  $("scrim").addEventListener("click", closeSidebarMobile);
+
+  function backBarHTML() {
+    return navStack.length
+      ? '<button class="back-link" id="backBtn">&larr; Back</button>'
+      : "";
+  }
+  function bindBackBar() {
+    var b = $("backBtn");
+    if (b) b.addEventListener("click", function () { goBack(); });
+  }
+  function goBack() {
+    var prev = navStack.pop();
+    if (prev) showView(prev.view, prev.arg, true);
+    else showView("dashboard", null, true);
+  }
+
+  function showView(view, arg, fromBack) {
+    if (!fromBack && currentView !== view) {
+      navStack.push({ view: currentView, arg: currentView === "subject" ? lastSubject : null });
+      if (navStack.length > 8) navStack.shift();
+    }
+    currentView = view;
+    if (view === "subject") lastSubject = arg;
+    var content = $("content");
+    document.querySelectorAll("#sideNav button").forEach(function (b) {
+      b.classList.toggle("active", b.getAttribute("data-nav") === view || (view === "subject" && b.getAttribute("data-nav") === "subjects"));
+    });
+    var render = {
+      dashboard: renderDashboard,
+      subjects: renderCourses,
+      subject: function () { renderSubject(arg); },
+      schedule: renderSchedule,
+      assignments: renderAssignments,
+      handouts: renderHandouts,
+      mock: renderMockIntro,
+      results: renderResults,
+      leaderboard: renderLeaderboard,
+      fee: renderFee,
+      help: renderHelp,
+      admin: renderAdmin,
+    }[view];
+    $("pageTitle").textContent = TITLES[view] || "Dashboard";
+    if (render) render();
+    else content.innerHTML = "";
+    window.scrollTo(0, 0);
+  }
+
+  function getSubject(id) {
+    return subjects.filter(function (s) { return s.id === id; })[0];
+  }
+  function loadSubjectDetail(id) {
+    if (subjectCache[id]) return Promise.resolve(subjectCache[id]);
+    return api("/api/subjects/" + id).then(function (s) {
+      subjectCache[id] = s;
+      return s;
+    });
+  }
+
+  /* ==================== DASHBOARD ==================== */
+  function renderDashboard() {
+    var enrolled = (session && session.course) || "asf";
+    var html = backBarHTML();
+    html += '<div class="dash-hero"><img src="assets/hero.jpg" alt="ASF personnel on duty at an airport" /><div class="dash-hero-in">' +
+      '<img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="54" height="54" style="border-radius:50%; flex:none;" />' +
+      '<div style="flex:1; min-width:200px;"><b>ASF Preparation</b><span class="sub">Airports Security Force (ASF) — written test preparation · Batch 2026</span></div><span class="chip gold">Enrolled</span></div></div>';
+    html += '<div class="card info-strip">' +
+      '<div class="cell"><span>Student</span><b>' + esc(session.name) + "</b></div>" +
+      '<div class="cell"><span>Program</span><b>' + esc(courseName(enrolled)) + "</b></div>" +
+      '<div class="cell"><span>Batch</span><b>Batch 2026</b></div>' +
+      '<div class="cell"><span>Account Status</span><b style="color:var(--green-text);">Active</b></div>' +
+      "</div>";
+    html += '<div class="section-title"><h3>Enrolled Course</h3></div>';
+    html += '<div class="course-grid">' + courses.filter(function (c) { return c.id === enrolled; }).map(function (c) {
+      return '<button class="card course-card" data-open-course="' + c.id + '"><h4>' + c.name + "</h4><p>" + c.description + '</p><span class="chip">Enrolled</span> <span class="chip gold">Open course</span></button>';
+    }).join("") + "</div>";
+    html += '<div class="section-title" style="margin-top:1.4rem;"><h3>Announcements</h3></div>';
+    html += '<div class="card announce">' + announcements.map(function (a) {
+      return '<div class="item"><span class="when">' + esc(a.tag || "") + "</span><b>" + esc(a.title) + "</b><p>" + esc(a.text) + "</p></div>";
+    }).join("") + "</div>";
+    $("content").innerHTML = html;
+    bindBackBar();
+    document.querySelectorAll("[data-open-course]").forEach(function (b) {
+      b.addEventListener("click", function () { showView("subjects"); });
+    });
+  }
+
+  /* ==================== MY COURSES ==================== */
+  function renderCourses() {
+    var enrolled = (session && session.course) || "asf";
+    var html = backBarHTML() + '<div class="section-title"><h3>My Courses</h3></div>' +
+      '<p style="color:var(--muted); margin-top:-0.4rem; max-width:70ch;">The course you are enrolled in is open. Other preparation courses stay locked until the admin enrols you in them.</p>' +
+      '<div class="course-grid">' + courses.map(function (c) {
+        if (c.id === enrolled) return '<button class="card course-card" data-open-asf="1"><h4>' + c.name + "</h4><p>" + c.description + '</p><span class="chip">Enrolled</span> <span class="chip gold">Open</span></button>';
+        return '<div class="card course-card locked"><span class="lock-ic">&#128274;</span><h4>' + c.name + "</h4><p>" + c.description + '</p><span class="chip red">Locked</span></div>';
+      }).join("") + "</div>";
+    html += '<div id="asfSubjects"></div>';
+    $("content").innerHTML = html;
+    bindBackBar();
+    var openBtn = document.querySelector("[data-open-asf]");
+    if (openBtn) openBtn.addEventListener("click", function () {
+      var box = $("asfSubjects");
+      box.innerHTML = '<div class="section-title" style="margin-top:1.4rem;"><h3>ASF Preparation — Subjects</h3><span class="chip">' + totalLectures() + ' video lectures</span></div><div class="subject-grid">' + subjects.map(subjectCard).join("") + "</div>";
+      bindSubjectCards();
+      box.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    document.querySelectorAll(".course-card.locked").forEach(function (el) {
+      el.addEventListener("click", function () { toast("This course is locked. Contact the admin for admission to this course."); });
+    });
+  }
+
+  var ICONS = {
+    book: "&#128214;", calc: "&#128290;", globe: "&#127760;", moon: "&#127769;", shield: "&#128737;",
+    play: "&#9654;", lock: "&#128274;",
+  };
+
+  function subjectCard(s) {
+    var p = subjectProgress(s);
+    var lecs = s.lecture_count || 0;
+    var handouts = s.topic_count || 0;
+    var quizzes = (s.mcq_count && s.id === "asf") ? s.topic_count : lecs;
+    return '<button class="card subject-card' + (s.id === "asf" ? " featured" : "") + '" data-subject="' + s.id + '">' +
+      '<span class="sc-top"><span class="ic" style="background:' + s.soft + "; color:" + s.color + ';">' + (ICONS[s.icon] || ICONS.book) + "</span>" +
+      (s.id === "asf" ? '<span class="chip gold">First subject · Start here</span>' : '<span class="chip">' + s.topic_count + " topics</span>") + "</span>" +
+      "<h4>" + s.name + "</h4><p>" + s.short + "</p>" +
+      '<div class="sc-stats"><span><b>' + lecs + "</b> lectures</span><span><b>" + handouts + "</b> handouts</span><span><b>" + quizzes + "</b> quizzes</span></div>" +
+      '<div class="progress"><i style="width:' + p + '%"></i></div>' +
+      '<div class="meta"><span>' + s.topic_count + " topics</span><span>" + p + "% complete</span></div></button>";
+  }
+
+  function bindSubjectCards() {
+    document.querySelectorAll("[data-subject]").forEach(function (el) {
+      el.addEventListener("click", function () {
+        subjectTab = "overview";
+        showView("subject", el.getAttribute("data-subject"));
+      });
+    });
+  }
+
+  /* ==================== SUBJECT DETAIL ==================== */
+  function renderSubject(id) {
+    var content = $("content");
+    content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading course…</p></div>';
+    bindBackBar();
+    loadSubjectDetail(id).then(function (s) {
+      currentSubject = id;
+      $("pageTitle").textContent = s.name;
+      var p = subjectProgress(s);
+      var lecCount = s.topics.reduce(function (n, t) { return n + t.lectures.length; }, 0);
+      var html = '<button class="back-link" id="backCourses">&larr; Back</button>';
+      html += '<div class="subject-head"><span class="ic" style="background:' + s.soft + "; color:" + s.color + ';">' + (ICONS[s.icon] || ICONS.book) + "</span><div style='flex:1; min-width:230px;'><h3>" + s.name + "</h3><p>" + s.description + "</p></div></div>";
+      html += '<div style="display:flex; justify-content:space-between; font-size:0.85rem; font-weight:700; margin-bottom:0.35rem;"><span>Course Progress</span><span>' + p + '% complete</span></div><div class="progress" style="margin-bottom:1.2rem;"><i style="width:' + p + '%"></i></div>';
+      html += '<div class="course-tabs" role="tablist">' +
+        '<button data-tab="overview" class="' + (subjectTab === "overview" ? "active" : "") + '">Overview</button>' +
+        '<button data-tab="lectures" class="' + (subjectTab === "lectures" ? "active" : "") + '">Video Lectures</button>' +
+        '<button data-tab="handouts" class="' + (subjectTab === "handouts" ? "active" : "") + '">Handouts</button>' +
+        '<button data-tab="quizzes" class="' + (subjectTab === "quizzes" ? "active" : "") + '">Quizzes</button></div>';
+
+      // Overview tab
+      html += '<div id="tab-overview" class="' + (subjectTab === "overview" ? "" : "hidden") + '"><div class="stat-grid four" style="margin-bottom:1rem;">' +
+        '<div class="card stat"><span>Topics</span><b>' + s.topics.length + "</b></div>" +
+        '<div class="card stat"><span>Video Lectures</span><b>' + lecCount + "</b></div>" +
+        '<div class="card stat"><span>Handouts</span><b>' + s.topics.length + "</b></div>" +
+        '<div class="card stat"><span>Lecture Quizzes</span><b>' + (s.id === "asf" ? s.topics.filter(function (t) { return t.mcq_count > 0; }).length : lecCount) + "</b></div>" +
+        '</div><div class="card" style="padding:1.25rem 1.3rem; margin-bottom:1rem;"><h4 style="margin:0 0 0.5rem;">Overview — ' + s.name + '</h4><p style="margin:0 0 0.8rem; color:var(--ink-2);">' + s.description + '</p><table class="pattern-table"><tr><td>Topics</td><td>' + s.topics.length + "</td></tr><tr><td>Video lectures</td><td>" + lecCount + "</td></tr><tr><td>Share in the ASF test</td><td>10 MCQs · 10 marks</td></tr><tr><td>Quizzes</td><td>1 quiz with every lecture + 1 weekly quiz of 10 MCQs</td></tr></table></div><div class=\"card\" style=\"padding:1.25rem 1.3rem;\"><h4 style=\"margin:0 0 0.5rem;\">How to study this subject</h4><ol class=\"steps-num\"><li>Watch the lecture of the topic in the Video Lectures tab.</li><li>Read the topic handout in the Handouts tab and revise the key points.</li><li>Attempt the quiz of that lecture in the Quizzes tab.</li><li>Mark the topic complete.</li><li>At the end of the week, attempt the Weekly Quiz of this subject.</li></ol></div>";
+      if (s.id === "asf" && scheduleData) html += asfOverviewExtra();
+      html += "</div>";
+
+      // Handouts tab
+      html += '<div id="tab-handouts" class="' + (subjectTab === "handouts" ? "" : "hidden") + '"><div class="card">' + s.topics.map(function (t, i) {
+        return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Handout ' + (i + 1) + " — " + esc(t.title) + "</b><span>" + s.name + (t.mcq_count > 0 ? " · " + t.mcq_count + " questions — question, answer & detail" : " · Topic notes · " + t.notes.length + " key points") + (t.topic_date ? " · " + esc(t.topic_date) : "") + '</span></div><button class="btn small ghost" data-handout="' + i + '">View handout</button></div>';
+      }).join("") + (s.id === "asf" ? completeHandoutRow() : "") + '</div><p style="color:var(--muted); font-size:0.88rem;">Handouts open as a proper PDF-style document with the Rozgar Pakistan Update logo — view it here or download the PDF.' + (s.id === "asf" ? " The Complete Handout at the end has all 9 ASF Act lectures (Q1–Q99) in one document." : "") + "</p></div>";
+
+      // Quizzes tab
+      html += '<div id="tab-quizzes" class="' + (subjectTab === "quizzes" ? "" : "hidden") + '"><div class="card" style="padding:1.1rem 1.25rem; margin-bottom:1rem;"><b>One quiz for every lecture — one attempt only</b><p style="margin:0.3rem 0 0; color:var(--muted); font-size:0.92rem;">Watch a lecture, then attempt its own quiz — Day 1 lecture, Day 1 quiz. Each lecture quiz can be attempted <b>only once</b>: when you finish it, it is locked as Attempted and cannot be started again. Select an answer and press Done to lock it; the correct answer is shown only in the result. Questions open one by one in order — if you skip a question, tap its number below the question (or use Previous) to go back to it and answer it before you finish. You cannot jump ahead to a question you have not reached yet.</p></div>' +
+        (s.id === "asf" ? asfQuizRows(s) : s.topics.map(function (t, ti) {
+          return t.lectures.map(function (l, li) {
+            var n = s.topics.slice(0, ti).reduce(function (a, x) { return a + x.lectures.length; }, 0) + li + 1;
+            var att = attempts["lec:" + s.id + ":" + ti + ":" + li];
+            return '<div class="card quiz-row"><div style="flex:1; min-width:200px;"><b>Lecture ' + n + " Quiz — " + esc(t.title) + "</b><span>Lecture: " + esc(l.title) + " · 5 MCQs · 5 marks</span></div>" + (att ? '<span class="chip">Attempted ✓ · Score ' + att.score + "/" + att.total + '</span><button class="btn small" disabled>Attempted</button>' : '<button class="btn small" data-lecquiz="' + ti + ":" + li + '">Start Quiz</button>') + "</div>";
+          }).join("");
+        }).join("")) +
+        '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>' + s.name + ' — Weekly Quiz</b><span>All topics of this subject · 10 MCQs · 10 marks</span></div><button class="btn small gold" data-weekly="1">Start Weekly Quiz</button></div></div>';
+
+      // Lectures tab
+      html += '<div id="tab-lectures" class="' + (subjectTab === "lectures" ? "" : "hidden") + '">';
+      if (s.id === "asf") { html += asfLectureRows(s); }
+      else s.topics.forEach(function (t, i) {
+        var done = !!progress[s.id + "-" + i];
+        html += '<div class="card topic' + (done ? " done" : "") + '" data-topic="' + i + '">' +
+          '<button class="topic-head" data-toggle="' + i + '"><span class="topic-num">' + (done ? "✓" : (i + 1)) + "</span><b>Topic " + (i + 1) + ": " + esc(t.title) + '</b><span class="chip">' + t.lectures.length + ' lectures</span><span class="chev">▾</span></button>' +
+          '<div class="topic-body">';
+        if (t.topic_date) html += '<p class="topic-date">Scheduled: ' + esc(t.topic_date) + "</p>";
+        t.lectures.forEach(function (lec, li) {
+          if (lec.youtube_id) {
+            html += '<div class="yt-box"><div class="yt-frame"><iframe src="https://www.youtube-nocookie.com/embed/' + lec.youtube_id + '" title="' + esc(lec.title) + '" loading="lazy" allow="accelerometer; autoplay; encrypted-media; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>' +
+              '<div class="yt-meta"><b style="font-size:0.95rem;">Lecture ' + (li + 1) + ": " + esc(lec.title) + '</b><span>Duration ' + lec.duration + '</span><a class="btn small gold" href="https://www.youtube.com/watch?v=' + lec.youtube_id + '" target="_blank" rel="noopener">Watch on YouTube</a><span>Video by Educate Pakistan with Muhammad Nasir</span></div></div>';
+          } else {
+            html += '<div class="lecture" data-lecture="' + esc(lec.title) + '"><button class="thumb" data-lecture="' + esc(lec.title) + '" aria-label="Video lecture: ' + esc(lec.title) + '"><img src="assets/asf.jpg" alt="" /><span class="play"><span>&#9654;</span></span></button><div><b>Lecture ' + (li + 1) + ": " + esc(lec.title) + "</b><span>Video lecture · " + lec.duration + "</span></div></div>";
+          }
+        });
+        html += '<div class="notes"><h5>Topic Notes — key points</h5><ul>' + t.notes.map(function (n) { return "<li>" + esc(n.text_en) + "</li>"; }).join("") + "</ul></div>";
+        html += '<div class="topic-actions">' + (done ? '<button class="btn small ghost" data-undone="' + i + '">Remove complete mark</button>' : '<button class="btn small" data-done="' + i + '">Mark topic complete</button>') + "</div>";
+        html += "</div></div>";
+      });
+      html += "</div>";
+
+      content.innerHTML = html;
+      content.querySelectorAll("[data-tab]").forEach(function (tb) {
+        tb.addEventListener("click", function () { subjectTab = tb.getAttribute("data-tab"); renderSubject(s.id); });
+      });
+      content.querySelectorAll("[data-handout]").forEach(function (hb) {
+        hb.addEventListener("click", function () { openHandout(s, parseInt(hb.getAttribute("data-handout"), 10)); });
+      });
+      content.querySelectorAll("[data-lecquiz]").forEach(function (qb) {
+        qb.addEventListener("click", function () {
+          var p = qb.getAttribute("data-lecquiz").split(":");
+          startLectureQuiz(s.id, parseInt(p[0], 10), parseInt(p[1], 10));
+        });
+      });
+      var wkBtn = content.querySelector("[data-weekly]");
+      if (wkBtn) wkBtn.addEventListener("click", function () { startQuiz(s.id); });
+      content.querySelectorAll("[data-asfquiz]").forEach(function (qb) {
+        qb.addEventListener("click", function () { startAsfLectureQuiz(parseInt(qb.getAttribute("data-asfquiz"), 10)); });
+      });
+      content.querySelectorAll("[data-asfmock]").forEach(function (mb) {
+        mb.addEventListener("click", function () { startAsfMock(parseInt(mb.getAttribute("data-asfmock"), 10)); });
+      });
+      $("backCourses").addEventListener("click", function () { if (navStack.length) goBack(); else showView("subjects"); });
+      content.querySelectorAll("[data-toggle]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var card = btn.closest(".topic");
+          var wasOpen = card.classList.contains("open");
+          content.querySelectorAll(".topic").forEach(function (c) { c.classList.remove("open"); });
+          if (!wasOpen) card.classList.add("open");
+        });
+      });
+      content.querySelectorAll("[data-lecture]").forEach(function (el) {
+        el.addEventListener("click", function () { openVideo(el.getAttribute("data-lecture")); });
+      });
+      content.querySelectorAll("[data-watch]").forEach(function (el) {
+        el.addEventListener("click", function () { window.open("https://www.youtube.com/watch?v=" + el.getAttribute("data-watch"), "_blank", "noopener"); });
+      });
+      content.querySelectorAll("[data-done]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var ti = btn.getAttribute("data-done");
+          setProgress(s.id, ti, true, function () { toast("Topic marked complete. Well done!"); renderSubject(s.id); });
+        });
+      });
+      content.querySelectorAll("[data-undone]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          setProgress(s.id, btn.getAttribute("data-undone"), false, function () { renderSubject(s.id); });
+        });
+      });
+      bindCompleteHandout();
+      var first = content.querySelector(".topic");
+      if (first) first.classList.add("open");
+    }).catch(function (err) {
+      content.innerHTML = backBarHTML() + '<div class="card empty"><p>Could not load this course: ' + esc(err.message) + "</p></div>";
+      bindBackBar();
+    });
+  }
+
+  function setProgress(subjectId, topicIdx, done, cb) {
+    api("/api/progress", { method: "POST", body: { subject: subjectId, topic: +topicIdx, done: done } })
+      .then(function () {
+        if (done) progress[subjectId + "-" + topicIdx] = true;
+        else delete progress[subjectId + "-" + topicIdx];
+        if (cb) cb();
+      })
+      .catch(function (err) { toast(err.message); });
+  }
+
+  function openVideo(title) {
+    $("modalLectureTitle").textContent = title;
+    $("videoModal").classList.remove("hidden");
+    document.body.classList.add("modal-open");
+  }
+  $("modalClose").addEventListener("click", function () {
+    $("videoModal").classList.add("hidden");
+    document.body.classList.remove("modal-open");
+  });
+  $("videoModal").addEventListener("click", function (e) {
+    if (e.target === $("videoModal")) { $("videoModal").classList.add("hidden"); document.body.classList.remove("modal-open"); }
+  });
+
+  /* ---------- ASF Act special rows ---------- */
+  function shortDate(d) {
+    if (!d) return "";
+    var p = d.replace(",", "").split(" ");
+    return p[0].slice(0, 3) + " " + p[1] + " " + p[2].slice(0, 3);
+  }
+  function asfLectureRows(s) {
+    var html = '<p style="color:var(--muted); margin:0 0 1rem; max-width:72ch;">One lecture every day, 7 – 17 December 2026. Click any lecture — its date, its title or the Watch Lecture button — to open the video on YouTube. Every lecture also has its own handout and quiz: use the Handout and Lecture Quiz buttons under the lecture, or open the Handouts and Quizzes tabs above.</p>';
+    s.topics.forEach(function (t, i) {
+      var lec = t.lectures[0];
+      var done = !!progress[s.id + "-" + i];
+      html += '<div class="card lec-row">' +
+        '<button class="lec-open" data-watch="' + lec.youtube_id + '" aria-label="Watch ' + esc(t.title) + ' on YouTube">' +
+        '<span class="lec-date">' + shortDate(t.topic_date) + "</span>" +
+        '<span class="lec-main"><b>' + esc(t.title) + "</b><span>" + esc(lec.title) + " · Duration " + lec.duration + " · Educate Pakistan with Muhammad Nasir</span></span>" +
+        '<span class="chip gold">' + (t.mcq_count > 0 ? "Video + handout + quiz" : "Full revision video") + "</span>" +
+        (done ? '<span class="chip">Complete ✓</span>' : "") +
+        '<span class="btn gold">Watch Lecture</span>' +
+        "</button>" +
+        '<div class="lec-actions">' +
+        '<button class="btn small ghost" data-handout="' + i + '">Handout</button>' +
+        (t.mcq_count > 0 ? (attempts["asflec:" + i] ? '<span class="chip">Quiz attempted ✓ · ' + attempts["asflec:" + i].score + "/" + attempts["asflec:" + i].total + '</span>' : '<button class="btn small ghost" data-asfquiz="' + i + '">Lecture Quiz</button>') : "") +
+        (done ? '<button class="btn small ghost" data-undone="' + i + '">Remove complete mark</button>' : '<button class="btn small" data-done="' + i + '">Mark topic complete</button>') +
+        "</div></div>";
+    });
+    return html;
+  }
+  function asfOverviewExtra() {
+    var rows = (scheduleData.asf_plan || []).map(function (r) {
+      return "<tr><td>" + esc(r.day) + "</td><td><b>" + esc(r.title) + '</b></td><td style="text-align:right;"><span class="chip gold">' + esc(r.detail) + "</span></td></tr>";
+    }).join("");
+    return '<div class="card" style="padding:1.25rem 1.3rem; margin-top:1rem;"><h4 style="margin:0 0 0.5rem;">Study Plan — ASF Act first (7 – 20 December 2026)</h4>' +
+      '<p style="margin:0 0 0.9rem; color:var(--ink-2);">ASF Act is the first subject of this batch. Watch one lecture every day, read its handout and attempt its quiz. Mock Test 1 is on Sunday 13 December (Lectures 1–6), and Mock Test 2 on Sunday 20 December (the full ASF Act).</p>' +
+      '<div class="table-wrap"><table class="sched-table">' + rows + "</table></div></div>";
+  }
+  function asfQuizRows(s) {
+    var html = "";
+    s.topics.forEach(function (t, ti) {
+      if (!t.mcq_count) return;
+      var att = attempts["asflec:" + ti];
+      html += '<div class="card quiz-row"><div style="flex:1; min-width:200px;"><b>Lecture ' + (ti + 1) + " Quiz — " + esc(t.title) + "</b><span>From this lecture's video · " + t.mcq_count + " MCQs · " + t.mcq_count + " marks" + (t.topic_date ? " · " + esc(t.topic_date) : "") + "</span></div>" +
+        (att ? '<span class="chip">Attempted ✓ · Score ' + att.score + "/" + att.total + '</span><button class="btn small" disabled>Attempted</button>' : '<button class="btn small" data-asfquiz="' + ti + '">Start Quiz</button>') + "</div>";
+    });
+    html += '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>ASF Act — Mock Test 1</b><span>Sunday 13 Dec 2026 · Lectures 1–6 · Q1–Q70 · 70 MCQs · 70 marks</span></div><button class="btn small gold" data-asfmock="1">Start Mock Test 1</button></div>';
+    html += '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>ASF Act — Mock Test 2</b><span>Sunday 20 Dec 2026 · Full ASF Act · Q1–Q100 · 99 MCQs · 99 marks</span></div><button class="btn small gold" data-asfmock="2">Start Mock Test 2</button></div>';
+    return html;
+  }
+  function completeHandoutRow() {
+    return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Complete Handout — ASF Act (Q1–Q99)</b><span>All 9 lectures in one document · Video: Educate Pakistan with Muhammad Nasir</span></div><button class="btn small gold" id="completeHandoutBtn">View handout</button></div>';
+  }
+  function bindCompleteHandout() {
+    var b = $("completeHandoutBtn");
+    if (b) b.addEventListener("click", function () { openCompleteHandout(); });
+  }
+
+  /* ==================== LECTURE SCHEDULE ==================== */
+  function renderSchedule() {
+    if (!scheduleData) {
+      $("content").innerHTML = backBarHTML() + '<div class="card empty"><p>Schedule is loading…</p></div>';
+      bindBackBar();
+      return;
+    }
+    var html = backBarHTML() + '<div class="card" style="display:flex; align-items:center; gap:1.1rem; flex-wrap:wrap; padding:1.15rem 1.3rem; margin-bottom:1.1rem; background:linear-gradient(120deg, var(--green-50), var(--surface) 60%);">' +
+      '<img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="64" height="64" style="border-radius:50%;" />' +
+      '<div style="flex:1; min-width:230px;"><h3 style="margin:0 0 0.2rem; font-size:1.3rem;">Lecture Schedule</h3><p style="margin:0; color:var(--muted); max-width:66ch;">ASF Act is completed first, from 7 to 20 December 2026: one lecture every day, the 100-MCQ full video, two days of revision and a mock test on both Sundays. After that, one subject is completed each week — one lecture every day from Monday to Saturday, and a mock test of that subject on Sunday.</p></div>' +
+      '<span class="chip gold">Starts Monday, 7 December 2026</span></div>' +
+      '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:1.1rem;"><span class="chip gold">ASF Act first — 7 to 20 Dec</span><span class="chip">Then English, Mathematics, GK, Islamiat</span><span class="chip gold">Sunday mock tests</span></div>';
+    html += '<div class="card" style="margin-bottom:1rem; overflow:hidden;"><div class="week-head dark"><span class="chip gold">Weeks 1–2</span><div style="flex:1;"><h4>ASF Act — 7 – 20 December 2026</h4><p>9 lectures + 100 MCQs full video + revision + 2 Sunday mock tests · Videos: Educate Pakistan with Muhammad Nasir</p></div></div><table class="sched-table">' +
+      (scheduleData.asf_plan || []).map(function (r) {
+        return "<tr><td>" + esc(r.day) + "</td><td><b>" + esc(r.title) + '</b></td><td style="text-align:right;"><span class="chip gold">' + esc(r.detail) + "</span></td></tr>";
+      }).join("") + "</table></div>";
+    (scheduleData.weeks || []).forEach(function (w, wi) {
+      var s = getSubject(w.subject_id);
+      if (!s) return;
+      var days = w.days || [];
+      var subj = subjectCache[w.subject_id];
+      var topics = subj ? subj.topics : s.topics || [];
+      html += '<div class="card" style="margin-bottom:1rem; overflow:hidden;"><div class="week-head dark"><span class="chip gold">' + esc(w.week) + '</span><div style="flex:1;"><h4>' + s.name + " — " + esc(w.dates) + '</h4><p>6 lectures this week + Sunday mock test</p></div></div><table class="sched-table">' +
+        topics.map(function (t, ti) {
+          var done = !!progress[s.id + "-" + ti];
+          var day = days[ti] || ["", ""];
+          return "<tr><td>" + esc(day[0] + " " + day[1]) + "</td><td><b>Lecture " + (ti + 1) + ": " + esc(t.title) + "</b> — " + t.lectures.map(function (l) { return esc(l.title); }).join(" · ") + '</td><td style="text-align:right;">' + (done ? '<span class="chip">Complete ✓</span>' : '<span class="chip gold">Scheduled</span>') + "</td></tr>";
+        }).join("") +
+        '<tr><td>' + esc(w.sunday || "") + "</td><td><b>" + s.name + ' Mock Test</b> — weekly test of this subject</td><td style="text-align:right;"><span class="chip">Test</span></td></tr>' +
+        "</table></div>";
+    });
+    html += '<div class="card" style="padding:1.1rem 1.25rem;"><b>After all subjects:</b> <span style="color:var(--muted);">Full revision of all subjects and full mock tests (50 MCQs, 30 minutes) until the ASF test.</span></div>';
+    $("content").innerHTML = html;
+    bindBackBar();
+    // Load full topic lists for the week rows if not cached yet.
+    (scheduleData.weeks || []).forEach(function (w) {
+      if (!subjectCache[w.subject_id]) {
+        loadSubjectDetail(w.subject_id).then(function () {
+          if (currentView === "schedule") renderSchedule();
+        });
+      }
+    });
+  }
+
+  /* ==================== ASSIGNMENTS & TASKS ==================== */
+  function renderAssignments() {
+    var content = $("content");
+    content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading assignments…</p></div>';
+    bindBackBar();
+    apiOrNull("/api/assignments").then(function (list) {
+      list = list || [];
+      if (!list.length) {
+        content.innerHTML = backBarHTML() + '<div class="section-title"><h3>Assignments &amp; Tasks</h3></div>' +
+          '<div class="card empty"><h3 style="margin:0 0 0.4rem; color:var(--ink);">No assignments yet</h3><p style="margin:0;">Assignments and tasks given by the admin will appear here.</p></div>';
+        bindBackBar();
+        return;
+      }
+      content.innerHTML = backBarHTML() + '<div class="section-title"><h3>Assignments &amp; Tasks</h3><span class="chip">' + list.length + " assignment" + (list.length > 1 ? "s" : "") + "</span></div>" +
+        list.map(function (a) {
+          return '<div class="card quiz-row"><span class="fi" style="width:40px; height:40px; border-radius:9px; background:var(--green-50); color:var(--green-text); display:flex; align-items:center; justify-content:center; font-weight:800; font-size:0.68rem; flex:none;">TASK</span><div style="flex:1; min-width:200px;"><b>' + esc(a.title) + "</b><span>" + esc((a.type ? a.type + " · " : "") + (a.subject_id || "") + (a.created_at ? " · " + new Date(a.created_at).toLocaleDateString() : "") + (a.due_date ? "<br>Due date: " + esc(a.due_date) : "") + (a.detail ? "<br>" + esc(a.detail) : "") + (a.file_url ? "<br>File: " + esc(a.file_url) : "")) + "</span></div>" + (a.file_url ? '<a class="btn small gold" href="' + esc(a.file_url) + '" target="_blank" rel="noopener">Open</a>' : "") + "</div>";
+        }).join("");
+      bindBackBar();
+    });
+  }
+
+  /* ==================== HANDOUTS / DOWNLOADS ==================== */
+  function renderHandouts() {
+    var content = $("content");
+    var html = backBarHTML() + '<div class="section-title"><h3>Handouts / Downloads</h3></div>';
+    html += '<div class="subj-boxes">' + subjects.map(function (s) {
+      return '<button class="card subj-box" data-hsubj="' + s.id + '"><span class="ic" style="background:' + s.soft + "; color:" + s.color + ';">' + (ICONS[s.icon] || ICONS.book) + "</span><span><b>" + s.name + "</b><span class=\"sub\">" + (s.topic_count || 0) + " handouts</span></span></button>";
+    }).join("") + "</div>";
+    html += '<div id="handoutList"></div>';
+    content.innerHTML = html;
+    bindBackBar();
+    var listBox = $("handoutList");
+    function showSubjectHandouts(sid) {
+      loadSubjectDetail(sid).then(function (s) {
+        var rows = s.topics.map(function (t, i) {
+          return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Handout ' + (i + 1) + " — " + esc(t.title) + "</b><span>" + s.name + (t.mcq_count > 0 ? " · " + t.mcq_count + " questions — question, answer & detail" : " · Topic notes · " + t.notes.length + " key points") + (t.topic_date ? " · " + esc(t.topic_date) : "") + '</span></div><button class="btn small ghost" data-handout="' + i + '">View handout</button></div>';
+        }).join("");
+        // Admin-uploaded handouts for this subject
+        apiOrNull("/api/handouts?subject=" + sid).then(function (up) {
+          var extra = (up || []).map(function (h) {
+            return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>' + esc(h.title) + '</b><span>Added by admin</span></div>' + (h.file_url ? '<a class="btn small gold" href="' + esc(h.file_url) + '" target="_blank" rel="noopener">Open</a>' : '<span class="chip">New</span>') + "</div>";
+          }).join("");
+          listBox.innerHTML = '<div class="card">' + rows + extra + "</div>";
+          listBox.querySelectorAll("[data-handout]").forEach(function (hb) {
+            hb.addEventListener("click", function () { openHandout(s, parseInt(hb.getAttribute("data-handout"), 10)); });
+          });
+        });
+        listBox.innerHTML = '<div class="card">' + rows + "</div>";
+        listBox.querySelectorAll("[data-handout]").forEach(function (hb) {
+          hb.addEventListener("click", function () { openHandout(s, parseInt(hb.getAttribute("data-handout"), 10)); });
+        });
+      });
+    }
+    content.querySelectorAll("[data-hsubj]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        content.querySelectorAll("[data-hsubj]").forEach(function (x) { x.classList.remove("active"); });
+        b.classList.add("active");
+        showSubjectHandouts(b.getAttribute("data-hsubj"));
+      });
+    });
+    if (subjects.length) showSubjectHandouts(subjects[0].id);
+  }
+
+  /* ==================== HANDOUT VIEWER + PDF ==================== */
+  var currentHandout = null;
+  function closeHandout() {
+    $("handoutModal").classList.add("hidden");
+    document.body.classList.remove("modal-open");
+  }
+  $("handoutClose").addEventListener("click", closeHandout);
+  $("handoutModal").addEventListener("click", function (e) { if (e.target === $("handoutModal")) closeHandout(); });
+  $("handoutPdfBtn").addEventListener("click", function () {
+    if (!currentHandout) return;
+    if (currentHandout.complete) downloadCompleteHandoutPdf(currentHandout.subject);
+    else downloadHandoutPdf(currentHandout.subject, currentHandout.idx);
+  });
+
+  function boldLead(text) {
+    var plain = String(text).replace(/<[^>]+>/g, "");
+    var cut = -1;
+    var dash = plain.indexOf(" — ");
+    var colon = plain.indexOf(": ");
+    if (dash > 0 && dash < 46) cut = dash;
+    else if (colon > 0 && colon < 46) cut = colon + 1;
+    if (cut > 0) return "<b>" + esc(plain.slice(0, cut)) + "</b>" + esc(plain.slice(cut));
+    var words = plain.split(" ");
+    if (words.length > 4) return "<b>" + esc(words.slice(0, 4).join(" ")) + "</b> " + esc(words.slice(4).join(" "));
+    return "<b>" + esc(plain) + "</b>";
+  }
+
+  // Topic MCQs (with answers) for a handout — fetched from the API on demand.
+  function fetchTopicMcqs(subjectId, topicIdx) {
+    return api("/api/quizzes/asf-lecture?topic=" + topicIdx).then(function (j) {
+      return j.questions || [];
+    }).catch(function () { return []; });
+  }
+  // The API returns questions without answers; handouts need answers, so the
+  // backend exposes the full topic MCQ set (with answers) for handout/PDF use.
+  function fetchTopicMcqsFull(subjectId, topicIdx) {
+    return api("/api/handouts/topic?subject=" + subjectId + "&topic=" + topicIdx)
+      .then(function (j) { return j.mcqs || []; })
+      .catch(function () { return []; });
+  }
+
+  function openHandout(s, idx) {
+    var t = s.topics[idx];
+    currentHandout = { subject: s, idx: idx };
+    var doc = $("handoutDoc");
+    function render(mcqs) {
+      var html = '<div class="wm"><img src="assets/logo.png" alt="" style="width:230px; height:230px; border-radius:50%;" /></div>' +
+        '<div class="hd-head"><img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="54" height="54" style="border-radius:50%;" /><div><b>Rozgar Pakistan Update</b><span>ASF Preparation · Official Handout</span></div></div>' +
+        '<div class="hd-title">Handout ' + (idx + 1) + " — " + esc(t.title) + "</div>";
+      if (t.mcq_count > 0) {
+        html += '<p class="hd-meta">' + s.name + (t.topic_date ? " · " + esc(t.topic_date) : "") + " · " + mcqs.length + ' questions · Video: Educate Pakistan with Muhammad Nasir</p>' +
+          mcqs.map(function (m, i) {
+            return '<div class="hd-item"><p class="hq">Q' + (i + 1) + ". " + esc(m.question) + '</p><p class="ha">Answer: ' + esc(m.options[m.answer]) + "</p><p class=\"he\">" + esc(m.explanation || "") + "</p>" +
+              (m.explanation_ru ? '<p class="hru"><b>Roman Urdu:</b> ' + esc(m.explanation_ru) + "</p>" : "") + "</div>";
+          }).join("");
+      } else {
+        html += '<p class="hd-meta">' + s.name + " · Topic " + (idx + 1) + " of " + s.topics.length + " · Lectures: " + t.lectures.map(function (l) { return esc(l.title); }).join(" · ") + "</p>" +
+          '<h4 style="margin:0 0 0.5rem; color:#0a3524; position:relative;">Key Points</h4><ul>' +
+          t.notes.map(function (n) {
+            return "<li>" + boldLead(n.text_en) + (n.text_ru ? '<span class="ru"><b>Roman Urdu:</b> ' + esc(n.text_ru) + "</span>" : "") + "</li>";
+          }).join("") + "</ul>";
+      }
+      html += '<p class="hd-foot">Rozgar Pakistan Update — Daily Jobs Update · This handout is for enrolled students of the ASF Preparation course only.</p>';
+      doc.innerHTML = html;
+      $("handoutModal").classList.remove("hidden");
+      document.body.classList.add("modal-open");
+      doc.scrollTop = 0;
+    }
+    if (t.mcq_count > 0) {
+      doc.innerHTML = "<p style='padding:1.5rem;'>Loading handout…</p>";
+      $("handoutModal").classList.remove("hidden");
+      document.body.classList.add("modal-open");
+      fetchTopicMcqsFull(s.id, idx).then(render);
+    } else {
+      render([]);
+    }
+  }
+
+  function openCompleteHandout() {
+    var s = subjectCache.asf;
+    if (!s) { toast("Open the ASF Act course first."); return; }
+    currentHandout = { subject: s, complete: true };
+    var doc = $("handoutDoc");
+    doc.innerHTML = "<p style='padding:1.5rem;'>Loading complete handout…</p>";
+    $("handoutModal").classList.remove("hidden");
+    document.body.classList.add("modal-open");
+    Promise.all(s.topics.filter(function (t) { return t.mcq_count > 0; }).map(function (t, i) {
+      return fetchTopicMcqsFull("asf", i).then(function (mcqs) { return { topic: t, mcqs: mcqs }; });
+    })).then(function (parts) {
+      var html = '<div class="wm"><img src="assets/logo.png" alt="" style="width:230px; height:230px; border-radius:50%;" /></div>' +
+        '<div class="hd-head"><img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="54" height="54" style="border-radius:50%;" /><div><b>Rozgar Pakistan Update</b><span>ASF Preparation · Official Handout</span></div></div>' +
+        '<div class="hd-title">Complete Handout — ASF Act (Q1–Q99)</div>' +
+        '<p class="hd-meta">ASF Act · All 9 lectures · Video: Educate Pakistan with Muhammad Nasir</p>';
+      parts.forEach(function (part) {
+        html += '<h4 style="margin:1rem 0 0.5rem; color:#0a3524; position:relative;">' + esc(part.topic.title) + "</h4>";
+        html += part.mcqs.map(function (m, i) {
+          return '<div class="hd-item"><p class="hq">Q' + (i + 1) + ". " + esc(m.question) + '</p><p class="ha">Answer: ' + esc(m.options[m.answer]) + "</p><p class=\"he\">" + esc(m.explanation || "") + "</p>" +
+            (m.explanation_ru ? '<p class="hru"><b>Roman Urdu:</b> ' + esc(m.explanation_ru) + "</p>" : "") + "</div>";
+        }).join("");
+      });
+      html += '<p class="hd-foot">Rozgar Pakistan Update — Daily Jobs Update · This handout is for enrolled students of the ASF Preparation course only.</p>';
+      doc.innerHTML = html;
+      doc.scrollTop = 0;
+    });
+  }
+
+  /* ---------- hand-rolled branded PDF (same as the live LMS) ---------- */
+  function buildStyledPdf(blocks) {
+    var M = 48, CW = 595 - M * 2;
+    var GREEN = [0.04, 0.35, 0.23];
+    function clean(t) { return String(t).replace(/[^\x20-\x7E]+/g, "-"); }
+    function wrapText(t, size, width) {
+      var max = Math.max(12, Math.floor((width || CW) / (size * 0.5)));
+      var out = [], words = clean(t).split(" "), cur = "";
+      words.forEach(function (w) {
+        if (w.length > max) { if (cur) { out.push(cur); cur = ""; } while (w.length > max) { out.push(w.slice(0, max)); w = w.slice(max); } cur = w; return; }
+        if ((cur + " " + w).trim().length > max) { out.push(cur); cur = w; } else cur = cur ? cur + " " + w : w;
+      });
+      if (cur) out.push(cur);
+      return out.length ? out : [""];
+    }
+    var pages = [], stream = "", y = 0;
+    function header() {
+      stream += "0.04 0.21 0.14 rg 0 784 595 58 re f\n";
+      stream += "0.72 0.54 0.11 rg 0 780 595 4 re f\n";
+      stream += "BT /F2 15 Tf 1 1 1 rg " + M + " 816 Td (ROZGAR PAKISTAN UPDATE) Tj ET\n";
+      stream += "BT /F1 8.5 Tf 0.85 0.92 0.87 rg " + M + " 800 Td (LEARNING MANAGEMENT SYSTEM - DAILY JOBS UPDATE) Tj ET\n";
+      stream += "BT /F1 8 Tf 0.45 0.45 0.45 rg " + M + " 32 Td (Rozgar Pakistan Update - for enrolled students of the ASF Preparation course only.) Tj ET\n";
+      y = 746;
+    }
+    function newPage() { if (stream) pages.push(stream); stream = ""; header(); }
+    header();
+    blocks.forEach(function (b) {
+      if (b.rule) { if (y < 96) newPage(); stream += "0.72 0.54 0.11 rg " + M + " " + Math.round(y - 7) + " " + CW + " 1.4 re f\n"; y -= 15; return; }
+      var size = b.s || 10.5;
+      var inset = b.box ? 12 : 0;
+      var lines = wrapText(b.t, size, CW - inset * 2);
+      var lh = size * 1.5;
+      var need = lines.length * lh + (b.gap ? 9 : 0) + (b.box ? 16 : 0);
+      if (y - need < 58) newPage();
+      if (b.box) stream += "0.04 0.35 0.23 RG 1.2 w " + M + " " + Math.round(y - need + 6) + " " + CW + " " + Math.round(need - 2) + " re S\n";
+      var x = M + inset;
+      if (b.box) y -= 4;
+      lines.forEach(function (ln) {
+        y -= lh;
+        var c = b.c || [0.1, 0.14, 0.12];
+        stream += "BT /" + (b.b ? "F2" : "F1") + " " + size + " Tf " + c[0] + " " + c[1] + " " + c[2] + " rg " + x + " " + Math.round(y) + " Td (" + ln.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)") + ") Tj ET\n";
+      });
+      if (b.gap) y -= 9;
+      if (b.box) y -= 6;
+    });
+    pages.push(stream);
+    var pageTotal = pages.length;
+    pages = pages.map(function (st, pi) {
+      return st + "BT /F1 8 Tf 0.45 0.45 0.45 rg 492 32 Td (Page " + (pi + 1) + " of " + pageTotal + ") Tj ET\n";
+    });
+    var pdf = "%PDF-1.4\n";
+    var offsets = [];
+    function addObj(num, body) { offsets[num] = pdf.length; pdf += num + " 0 obj\n" + body + "\nendobj\n"; }
+    addObj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    var kids = pages.map(function (_, pi) { return (6 + pi * 2) + " 0 R"; }).join(" ");
+    addObj(2, "<< /Type /Pages /Kids [" + kids + "] /Count " + pages.length + " >>");
+    addObj(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+    addObj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>");
+    pages.forEach(function (st, pi) {
+      var cid = 5 + pi * 2;
+      addObj(cid, "<< /Length " + st.length + " >>\nstream\n" + st + "endstream");
+      addObj(cid + 1, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents " + cid + " 0 R >>");
+    });
+    var maxObj = 4 + pages.length * 2;
+    var xrefPos = pdf.length;
+    pdf += "xref\n0 " + (maxObj + 1) + "\n0000000000 65535 f \n";
+    for (var oi = 1; oi <= maxObj; oi++) { var off = offsets[oi] || 0; pdf += ("0000000000" + off).slice(-10) + " 00000 n \n"; }
+    pdf += "trailer\n<< /Size " + (maxObj + 1) + " /Root 1 0 R >>\nstartxref\n" + xrefPos + "\n%%EOF";
+    return new Blob([pdf], { type: "application/pdf" });
+  }
+  function savePdfBlob(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 800);
+  }
+  function downloadHandoutPdf(s, idx) {
+    var t = s.topics[idx];
+    var GREEN = [0.04, 0.35, 0.23], GOLD = [0.6, 0.45, 0.05], MUT = [0.4, 0.45, 0.42];
+    function finish(mcqs) {
+      var blocks;
+      if (t.mcq_count > 0) {
+        blocks = [
+          { t: "OFFICIAL HANDOUT", b: true, s: 10, c: GOLD },
+          { t: "Handout " + (idx + 1) + " - " + t.title, b: true, s: 15, c: GREEN, box: true },
+          { t: s.name + " - ASF Preparation" + (t.topic_date ? " - " + t.topic_date : ""), s: 10.5, c: MUT },
+          { t: "Video lecture: Educate Pakistan with Muhammad Nasir (YouTube)", s: 10.5, c: MUT },
+          { rule: true },
+          { t: "Questions, Answers and Details", b: true, s: 12.5, c: GREEN, gap: true },
+        ];
+        mcqs.forEach(function (m, i) {
+          blocks.push({ t: "Q" + (i + 1) + ". " + m.question, b: true, s: 11, c: [0.08, 0.13, 0.1] });
+          blocks.push({ t: "Answer: " + m.options[m.answer], b: true, s: 10.5, c: GREEN });
+          blocks.push({ t: m.explanation || "", s: 10.5, gap: !m.explanation_ru });
+          if (m.explanation_ru) blocks.push({ t: "Roman Urdu: " + m.explanation_ru, s: 10, c: [0.1, 0.38, 0.22], gap: true });
+        });
+        blocks.push({ rule: true });
+        blocks.push({ t: "Watch the lecture, read this handout carefully, then attempt the lecture quiz in the LMS.", s: 9.5, c: MUT });
+      } else {
+        blocks = [
+          { t: "OFFICIAL HANDOUT", b: true, s: 10, c: GOLD },
+          { t: "Handout " + (idx + 1) + " - " + t.title, b: true, s: 15, c: GREEN, box: true },
+          { t: s.name + " - Topic " + (idx + 1) + " of " + s.topics.length + " - ASF Preparation", s: 10.5, c: MUT },
+          { rule: true },
+          { t: "Key Points", b: true, s: 12.5, c: GREEN, gap: true },
+        ];
+        t.notes.forEach(function (n, i) {
+          blocks.push({ t: (i + 1) + ". " + n.text_en, s: 10.5, gap: !n.text_ru && i === t.notes.length - 1 });
+          if (n.text_ru) blocks.push({ t: "Roman Urdu: " + n.text_ru, s: 10, c: [0.1, 0.38, 0.22], gap: i === t.notes.length - 1 });
+        });
+        blocks.push({ t: "Lectures in this topic", b: true, s: 12.5, c: GREEN, gap: true });
+        t.lectures.forEach(function (l, i) { blocks.push({ t: "Lecture " + (i + 1) + ": " + l.title + " (" + l.duration + ")", s: 10.5 }); });
+        blocks.push({ rule: true });
+        blocks.push({ t: "Watch the lectures of this topic, read this handout carefully, then attempt the lecture quiz in the LMS.", s: 9.5, c: MUT });
+      }
+      savePdfBlob(buildStyledPdf(blocks), s.name.replace(/[^a-z0-9]+/gi, "-") + "-Handout-" + (idx + 1) + ".pdf");
+      toast("Handout PDF downloaded: " + t.title);
+    }
+    if (t.mcq_count > 0) fetchTopicMcqsFull(s.id, idx).then(finish);
+    else finish([]);
+  }
+  function downloadCompleteHandoutPdf(s) {
+    var GREEN = [0.04, 0.35, 0.23], GOLD = [0.6, 0.45, 0.05], MUT = [0.4, 0.45, 0.42];
+    var blocks = [
+      { t: "OFFICIAL HANDOUT", b: true, s: 10, c: GOLD },
+      { t: "Complete Handout - ASF Act (Q1-Q99)", b: true, s: 15, c: GREEN, box: true },
+      { t: "ASF Act - All 9 lectures - ASF Preparation", s: 10.5, c: MUT },
+      { t: "Video lectures: Educate Pakistan with Muhammad Nasir (YouTube)", s: 10.5, c: MUT },
+      { rule: true },
+      { t: "Questions, Answers and Details", b: true, s: 12.5, c: GREEN, gap: true },
+    ];
+    var topics = s.topics.filter(function (t) { return t.mcq_count > 0; });
+    Promise.all(topics.map(function (t, i) { return fetchTopicMcqsFull("asf", i); })).then(function (all) {
+      all.forEach(function (mcqs, ti) {
+        blocks.push({ t: topics[ti].title, b: true, s: 12, c: GREEN, gap: true });
+        mcqs.forEach(function (m, i) {
+          blocks.push({ t: "Q" + (i + 1) + ". " + m.question, b: true, s: 11, c: [0.08, 0.13, 0.1] });
+          blocks.push({ t: "Answer: " + m.options[m.answer], b: true, s: 10.5, c: GREEN });
+          blocks.push({ t: m.explanation || "", s: 10.5, gap: !m.explanation_ru });
+          if (m.explanation_ru) blocks.push({ t: "Roman Urdu: " + m.explanation_ru, s: 10, c: [0.1, 0.38, 0.22], gap: true });
+        });
+      });
+      blocks.push({ rule: true });
+      blocks.push({ t: "Watch all 9 lectures, read this complete handout carefully, then attempt the ASF Act mock tests in the LMS.", s: 9.5, c: MUT });
+      savePdfBlob(buildStyledPdf(blocks), "ASF-Act-Complete-Handout-Lectures-1-9.pdf");
+      toast("Complete handout PDF downloaded — all 9 lectures, Q1–Q99.");
+    });
+  }
+
+  /* ==================== MOCK TEST INTRO ==================== */
+  function renderMockIntro() {
+    var html = backBarHTML() +
+      '<div class="card" style="padding:1.5rem 1.6rem; text-align:center; max-width:760px; margin:0 auto;">' +
+      '<img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="76" height="76" style="border-radius:50%; margin-bottom:0.8rem;" />' +
+      '<h3 style="margin:0 0 0.4rem;">Full Mock Test — ASF Preparation</h3>' +
+      '<p style="color:var(--muted); margin:0 0 1.2rem; max-width:60ch; margin-left:auto; margin-right:auto;">This is the exact pattern of the real ASF written test — 50 MCQs, 50 marks, 10 questions from each subject. Use it to check your full preparation before the test day.</p>' +
+      '<div class="stat-grid three" style="margin-bottom:1.4rem;">' +
+      '<div class="card stat"><span>Total Questions</span><b>50</b></div>' +
+      '<div class="card stat"><span>Total Marks</span><b>50</b></div>' +
+      '<div class="card stat"><span>Time</span><b>30 minutes</b></div>' +
+      '<div class="card stat"><span>English</span><b>10 MCQs</b></div>' +
+      '<div class="card stat"><span>Mathematics</span><b>10 MCQs</b></div>' +
+      '<div class="card stat"><span>GK</span><b>10 MCQs</b></div>' +
+      '<div class="card stat"><span>Islamiat</span><b>10 MCQs</b></div>' +
+      '<div class="card stat"><span>ASF Act</span><b>10 MCQs</b></div>' +
+      '<div class="card stat"><span>Negative Marking</span><b>None</b></div>' +
+      '</div>' +
+      '<div class="card" style="padding:1rem 1.2rem; text-align:left; margin-bottom:1.4rem;"><b>Before you start</b><ul class="steps-num" style="margin:0.6rem 0 0;"><li>One attempt per mock test — once you submit, you cannot start it again.</li><li>Select an answer, then press Done to lock it. You can go back with Previous to change an unlocked answer.</li><li>Skipped questions stay unanswered — go back and answer them before you press Submit Test.</li><li>When the time ends, the test submits itself automatically.</li><li>The result shows your score, subject-wise marks and the correct answers.</li></ul></div>' +
+      '<button class="btn gold big" id="startMockBtn">Start Mock Test</button>' +
+      '<p style="color:var(--muted); font-size:0.9rem;">One attempt only. Timer: 30:00.</p></div>';
+    $("content").innerHTML = html;
+    bindBackBar();
+    $("startMockBtn").addEventListener("click", startMockTest);
+  }
+
+  /* ==================== QUIZ ENGINE ==================== */
+  var quiz = null;
+  var quizTimer = null;
+  var QUIZ_TITLE = { weekly: "Weekly Quiz", lecture: "Lecture Quiz", asflec: "Lecture Quiz", asfmock: "ASF Act Mock Test", mock: "Full Mock Test" };
+
+  function isAttempted(key) { return !!attempts[key]; }
+
+  function startQuiz(subjectId) {
+    var s = getSubject(subjectId);
+    api("/api/quizzes/weekly?subject=" + subjectId).then(function (j) {
+      launchQuiz("weekly", s.name + " — Weekly Quiz", j.questions, (j.time_minutes || 10) * 60, s.name, subjectId, null, "weekly:" + subjectId, 1);
+    }).catch(function (err) { toast(err.message); });
+  }
+  function startLectureQuiz(subjectId, topicIdx, lectureIdx) {
+    var s = getSubject(subjectId);
+    api("/api/quizzes/lecture?subject=" + subjectId + "&topic=" + topicIdx + "&lecture=" + lectureIdx).then(function (j) {
+      var t = (subjectCache[subjectId] || s).topics[topicIdx];
+      launchQuiz("lecture", s.name + " — Lecture Quiz", j.questions, (j.time_minutes || 5) * 60, s.name, subjectId, null, "lec:" + subjectId + ":" + topicIdx + ":" + lectureIdx, 1);
+    }).catch(function (err) { toast(err.message); });
+  }
+  function startAsfLectureQuiz(topicIdx) {
+    api("/api/quizzes/asf-lecture?topic=" + topicIdx).then(function (j) {
+      launchQuiz("asflec", "ASF Act — Lecture Quiz", j.questions, (j.time_minutes || 10) * 60, "ASF Act", "asf", null, "asflec:" + topicIdx, 1);
+    }).catch(function (err) { toast(err.message); });
+  }
+  function startAsfMock(n) {
+    api("/api/quizzes/asf-mock?n=" + n).then(function (j) {
+      launchQuiz("asfmock", "ASF Act — Mock Test " + n, j.questions, (j.time_minutes || 70) * 60, "ASF Act", "asf", null, "asfmock:" + n, 1);
+    }).catch(function (err) { toast(err.message); });
+  }
+  function startMockTest() {
+    api("/api/mock").then(function (j) {
+      launchQuiz("mock", "Full Mock Test — ASF Preparation", j.questions, (j.time_minutes || 30) * 60, "Mock", null, null, "mock:full", 1);
+    }).catch(function (err) { toast(err.message); });
+  }
+
+  function launchQuiz(kind, title, questions, seconds, subjectName, subjectId, meta, quizKey, attemptLimit) {
+    if (isAttempted(quizKey)) { toast("You have already attempted this quiz. One attempt only."); return; }
+    if (!questions || !questions.length) { toast("No questions available for this quiz yet."); return; }
+    quiz = {
+      kind: kind, title: title, questions: questions, subject: subjectName, subjectId: subjectId,
+      key: quizKey, left: seconds, total: seconds,
+      current: 0, answers: new Array(questions.length).fill(null),
+      locked: new Array(questions.length).fill(false),
+      submitted: false, finished: false, startedAt: Date.now(),
+    };
+    currentView = "quiz";
+    document.querySelectorAll("#sideNav button").forEach(function (b) { b.classList.remove("active"); });
+    $("pageTitle").textContent = "Quiz — " + title;
+    renderQuiz();
+  }
+
+  function quizLeftSeconds() { return quiz.left; }
+
+  function renderQuiz() {
+    var content = $("content");
+    var q = quiz.questions[quiz.current];
+    var answered = quiz.answers.filter(function (a) { return a !== null; }).length;
+    var total = quiz.questions.length;
+    var html = '<button class="back-link" id="quitQuizBtn">&larr; Exit Quiz</button>' +
+      '<div class="quiz-top"><div><h3 style="margin:0;">' + esc(quiz.title) + '</h3><p style="margin:0.25rem 0 0; color:var(--muted);">Question ' + (quiz.current + 1) + " of " + total + "</p></div>" +
+      '<div class="quiz-timer" id="quizTimer">' + fmtTime(quiz.left) + '</div>' +
+      '<div style="min-width:140px; text-align:right;"><b>' + answered + "/" + total + '</b><span style="color:var(--muted);"> answered</span><div class="progress" style="margin-top:0.4rem;"><i style="width:' + Math.round((answered / total) * 100) + '%"></i></div></div></div>' +
+      '<div class="card" style="padding:1.5rem 1.6rem; max-width:820px; margin:0 auto;"><h3 style="margin:0 0 1.1rem; font-size:1.15rem; line-height:1.6;">Q' + (quiz.current + 1) + ". " + esc(q.question) + "</h3>" +
+      '<div class="options">' + q.options.map(function (opt, i) {
+        var sel = quiz.answers[quiz.current] === i;
+        var locked = quiz.locked[quiz.current];
+        return '<button class="option' + (sel ? " sel" : "") + '" data-opt="' + i + '"' + (locked ? " disabled" : "") + "><b>" + String.fromCharCode(65 + i) + "</b><span>" + esc(opt) + "</span></button>";
+      }).join("") + "</div>" +
+      (quiz.locked[quiz.current] ? '<p style="color:var(--muted);">Answer locked ✓ — you cannot change it now. Use Previous / Next to move.</p>' : "") +
+      '<div style="display:flex; gap:0.6rem; flex-wrap:wrap; margin-top:1.3rem;">' +
+      '<button class="btn ghost" id="quizPrev"' + (quiz.current === 0 ? " disabled" : "") + '>Previous</button>' +
+      (quiz.locked[quiz.current] ? "" : '<button class="btn gold" id="quizDone"' + (quiz.answers[quiz.current] === null ? " disabled" : "") + '>Done — Lock Answer</button>') +
+      '<button class="btn" id="quizNext">' + (quiz.current === total - 1 ? "Finish — Review" : "Skip") + "</button>" +
+      "</div></div>" +
+      '<div class="dots">' + quiz.questions.map(function (_, i) {
+        var cls = "";
+        if (i === quiz.current) cls = " cur";
+        else if (quiz.answers[i] !== null) cls = quiz.locked[i] ? " done" : " ans";
+        return '<button class="dot' + cls + '" data-dot="' + i + '"' + (i > quiz.current && quiz.answers[i] === null ? " disabled" : "") + ">" + (i + 1) + "</button>";
+      }).join("") + "</div>";
+    content.innerHTML = html;
+    bindQuizButtons();
+    startQuizTimer();
+  }
+
+  function bindQuizButtons() {
+    $("quitQuizBtn").addEventListener("click", function () { openConfirm("Are you sure you want to leave this quiz?<br>Your progress will be lost.", "Yes, Leave", function () { stopQuizTimer(); quiz = null; showView("dashboard"); }); });
+    document.querySelectorAll("[data-opt]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var i = parseInt(btn.getAttribute("data-opt"), 10);
+        quiz.answers[quiz.current] = i;
+        document.querySelectorAll("[data-opt]").forEach(function (b) { b.classList.toggle("sel", b === btn); });
+        var done = $("quizDone");
+        if (done) done.disabled = false;
+      });
+    });
+    var prev = $("quizPrev");
+    if (prev) prev.addEventListener("click", function () { if (quiz.current > 0) { quiz.current--; renderQuiz(); } });
+    var done = $("quizDone");
+    if (done) done.addEventListener("click", function () {
+      if (quiz.answers[quiz.current] === null) { toast("Select an answer first."); return; }
+      quiz.locked[quiz.current] = true;
+      if (quiz.current < quiz.questions.length - 1) { quiz.current++; renderQuiz(); }
+      else renderQuiz();
+    });
+    $("quizNext").addEventListener("click", function () {
+      if (quiz.current < quiz.questions.length - 1) { quiz.current++; renderQuiz(); }
+      else finishQuizReview();
+    });
+    document.querySelectorAll("[data-dot]").forEach(function (d) {
+      d.addEventListener("click", function () {
+        var i = parseInt(d.getAttribute("data-dot"), 10);
+        if (i <= quiz.current || quiz.answers[i] !== null) { quiz.current = i; renderQuiz(); }
+      });
+    });
+  }
+
+  function startQuizTimer() {
+    stopQuizTimer();
+    quizTimer = setInterval(function () {
+      quiz.left--;
+      var t = $("quizTimer");
+      if (t) t.textContent = fmtTime(quiz.left);
+      if (quiz.left <= 0) {
+        stopQuizTimer();
+        toast("Time is up — the test has been submitted automatically.");
+        submitQuiz(true);
+      }
+    }, 1000);
+  }
+  function stopQuizTimer() { if (quizTimer) { clearInterval(quizTimer); quizTimer = null; } }
+
+  function finishQuizReview() {
+    if (quiz.finished) return;
+    quiz.finished = true;
+    stopQuizTimer();
+    var unanswered = quiz.answers.filter(function (a) { return a === null; }).length;
+    var html = '<div class="card" style="padding:1.6rem 1.8rem; max-width:640px; margin:1.2rem auto; text-align:center;">' +
+      '<h3 style="margin:0 0 0.4rem;">Review before submitting</h3>' +
+      '<p style="color:var(--muted); margin:0 0 1.2rem;">You answered <b>' + (quiz.questions.length - unanswered) + " of " + quiz.questions.length + "</b> questions" + (unanswered ? " — <b>" + unanswered + " question" + (unanswered > 1 ? "s are" : " is") + " unanswered</b> and will count as wrong." : ".") + "</p>" +
+      '<div style="display:flex; gap:0.6rem; justify-content:center; flex-wrap:wrap;">' +
+      '<button class="btn ghost" id="reviewBack">Go Back</button>' +
+      '<button class="btn gold" id="submitQuizBtn">Submit ' + (quiz.kind === "mock" ? "Test" : "Quiz") + "</button></div>" +
+      '<p style="color:var(--muted); font-size:0.9rem;">After you submit, you cannot change any answer and this quiz cannot be attempted again.</p></div>';
+    $("content").innerHTML = html;
+    $("reviewBack").addEventListener("click", function () { quiz.finished = false; renderQuiz(); });
+    $("submitQuizBtn").addEventListener("click", function () { submitQuiz(false); });
+  }
+
+  function submitQuiz(auto) {
+    if (quiz.submitted) return;
+    quiz.submitted = true;
+    stopQuizTimer();
+    $("content").innerHTML = '<div class="card empty"><p>Submitting…</p></div>';
+    // The backend scores by question id, so send the ids in order plus the
+    // student's answer for each id (answers keyed by question id).
+    var answersObj = {};
+    quiz.questions.forEach(function (q, i) {
+      if (quiz.answers[i] !== null && quiz.answers[i] !== undefined) answersObj[q.id] = quiz.answers[i];
+    });
+    var body = {
+      quiz_key: quiz.key,
+      kind: quiz.kind,
+      subject: quiz.subjectId || quiz.subject,
+      title: quiz.title,
+      question_ids: quiz.questions.map(function (q) { return q.id; }),
+      answers: answersObj,
+    };
+    api("/api/results", { method: "POST", body: body }).then(function (j) {
+      // Re-fetch the attempt list + my results so the lock state is correct everywhere.
+      return apiOrNull("/api/attempts").then(function (r) {
+        attempts = {};
+        (r || []).forEach(function (a) { attempts[a.quiz_key] = a; });
+        return apiOrNull("/api/results/mine").then(function (r2) { myResults = r2 || []; return j; });
+      });
+    }).then(function (j) { renderQuizResult(j, auto); })
+      .catch(function (err) {
+        quiz.submitted = false;
+        $("content").innerHTML = '<div class="card empty"><p>Could not submit: ' + esc(err.message) + '</p><p><button class="btn gold" id="retrySubmit">Try again</button></p></div>';
+        $("retrySubmit").addEventListener("click", function () { submitQuiz(auto); });
+      });
+  }
+
+  function renderQuizResult(j, auto) {
+    var score = j.score, total = j.total;
+    var pct = total ? Math.round((score / total) * 100) : 0;
+    var pass = pct >= 50;
+    var quizTitle = quiz ? quiz.title : (j.title || "Quiz");
+    var quizSubject = quiz ? quiz.subject : "";
+    j.title = quizTitle;
+    // Subject-wise breakdown, computed from the review (each item carries
+    // its subject_id) — the backend returns the flat review only.
+    var perSubj = {};
+    (j.review || []).forEach(function (r) {
+      if (r.missing) return;
+      var key = r.subject_id || quizSubject;
+      if (!perSubj[key]) perSubj[key] = { name: (getSubject(key) || {}).name || key, score: 0, total: 0 };
+      perSubj[key].total++;
+      if (r.correct) perSubj[key].score++;
+    });
+    var perSubject = Object.keys(perSubj).map(function (k) { return perSubj[k]; });
+    j.perSubject = perSubject;
+    var html = '<button class="back-link" id="resultBack">&larr; Back to Dashboard</button>' +
+      '<div class="card" style="padding:2rem 1.6rem; text-align:center; max-width:760px; margin:0 auto;">' +
+      '<div class="ring" style="--p:' + pct + '; --col:' + (pass ? "var(--green)" : "#b3541e") + ';"><span><b>' + score + "/" + total + '</b><span style="font-size:0.85rem; color:var(--muted);">' + pct + '% · ' + (pass ? "Passed ✓" : "Keep practising") + "</span></span></div>" +
+      '<h3 style="margin:1rem 0 0.3rem;">' + esc(quizTitle) + '</h3><p style="color:var(--muted); margin:0 0 1rem;">' + esc(quizSubject) + " · " + new Date().toLocaleDateString() + (auto ? " · Submitted automatically — time was up" : "") + "</p>";
+    if (perSubject.length) {
+      html += '<div class="stat-grid three" style="margin:0 0 1.2rem;">' + perSubject.map(function (r) {
+        return '<div class="card stat"><span>' + esc(r.name) + "</span><b>" + r.score + "/" + r.total + "</b></div>";
+      }).join("") + "</div>";
+    }
+    html += '<div style="display:flex; gap:0.6rem; justify-content:center; flex-wrap:wrap;"><button class="btn gold" id="dlResultPdf">Download Result PDF</button><button class="btn ghost" id="resultDash">Dashboard</button></div></div>';
+    html += '<div class="card" style="padding:1.3rem 1.5rem; max-width:760px; margin:1rem auto 0;"><h4 style="margin:0 0 0.8rem;">Review — correct answers</h4>' +
+      (j.review || []).map(function (r, i) {
+        if (r.missing) return '<div class="review-item bad"><b>Q' + (i + 1) + '.</b><p>Question could not be loaded.</p></div>';
+        var ok = r.correct;
+        var chosenText = (r.chosen === null || r.chosen === undefined) ? "<i>Skipped</i>" : esc(r.options[r.chosen]);
+        var correctText = esc(r.options[r.correct_answer]);
+        return '<div class="review-item' + (ok ? " ok" : " bad") + '"><b>Q' + (i + 1) + ". " + esc(r.question) + "</b><p><b>Your answer:</b> " + chosenText + "</p><p><b>Correct answer:</b> " + correctText + "</p>" + (r.explanation ? "<p class=\"ex\">" + esc(r.explanation) + "</p>" : "") + (r.explanation_ru ? '<p class="ex"><b>Roman Urdu:</b> ' + esc(r.explanation_ru) + "</p>" : "") + "</div>";
+      }).join("") + "</div>";
+    $("content").innerHTML = html;
+    $("resultBack").addEventListener("click", function () { quiz = null; showView("dashboard"); });
+    $("resultDash").addEventListener("click", function () { quiz = null; showView("dashboard"); });
+    $("dlResultPdf").addEventListener("click", function () { downloadResultPdf(j); });
+    quiz = null;
+  }
+
+  function downloadResultPdf(j) {
+    var GREEN = [0.04, 0.35, 0.23], GOLD = [0.6, 0.45, 0.05], MUT = [0.4, 0.45, 0.42];
+    var pct = j.total ? Math.round((j.score / j.total) * 100) : 0;
+    var blocks = [
+      { t: "QUIZ RESULT", b: true, s: 10, c: GOLD },
+      { t: (j.title || "Quiz") + " - " + session.name, b: true, s: 15, c: GREEN, box: true },
+      { t: "Student: " + session.name + "  |  Username: " + session.username + "  |  Date: " + new Date().toLocaleDateString(), s: 10.5, c: MUT },
+      { t: "Score: " + j.score + " / " + j.total + "  (" + pct + "%)" + (j.status ? "  |  " + j.status : ""), b: true, s: 13, c: GREEN },
+      { rule: true },
+    ];
+    (j.perSubject || []).forEach(function (r) { blocks.push({ t: r.name + ": " + r.score + " / " + r.total, s: 11 }); });
+    blocks.push({ rule: true });
+    blocks.push({ t: "Question Review", b: true, s: 12.5, c: GREEN, gap: true });
+    (j.review || []).forEach(function (r, i) {
+      if (r.missing) { blocks.push({ t: "Q" + (i + 1) + ". (question could not be loaded)", b: true, s: 11 }); return; }
+      blocks.push({ t: "Q" + (i + 1) + ". " + r.question, b: true, s: 11 });
+      blocks.push({ t: "Your answer: " + ((r.chosen === null || r.chosen === undefined) ? "Skipped" : r.options[r.chosen]), s: 10.5, c: r.correct ? GREEN : [0.65, 0.15, 0.1] });
+      blocks.push({ t: "Correct answer: " + r.options[r.correct_answer], s: 10.5, c: GREEN, gap: !r.explanation });
+      if (r.explanation) blocks.push({ t: r.explanation, s: 10.5, c: MUT, gap: !r.explanation_ru });
+      if (r.explanation_ru) blocks.push({ t: "Roman Urdu: " + r.explanation_ru, s: 10, c: [0.1, 0.38, 0.22], gap: true });
+    });
+    blocks.push({ rule: true });
+    blocks.push({ t: "Rozgar Pakistan Update — ASF Preparation", s: 9.5, c: MUT });
+    savePdfBlob(buildStyledPdf(blocks), "Quiz-Result-" + (j.title || "Quiz").replace(/[^a-z0-9]+/gi, "-") + ".pdf");
+    toast("Result PDF downloaded.");
+  }
+
+  /* ==================== MY RESULTS ==================== */
+  function renderResults() {
+    var html = backBarHTML() + '<div class="section-title"><h3>My Results</h3></div>';
+    if (!myResults.length) {
+      html += '<div class="card empty"><h3 style="margin:0 0 0.4rem; color:var(--ink);">No results yet</h3><p style="margin:0;">Attempt a lecture quiz, a weekly quiz or a mock test — your results will appear here.</p></div>';
+    } else {
+      html += '<div class="card"><table class="sched-table"><tr><th style="text-align:left;">Test</th><th>Score</th><th>Percentage</th><th>Date</th></tr>' +
+        myResults.map(function (r) {
+          var total = r.total || 0;
+          var pct = total ? Math.round((r.score / total) * 100) : 0;
+          return "<tr><td><b>" + esc(r.title) + "</b><br><span style='color:var(--muted); font-size:0.86rem;'>" + esc(r.subject || "") + "</span></td><td><b>" + r.score + "/" + total + "</b></td><td>" + pct + "%</td><td>" + new Date(r.taken_at).toLocaleDateString() + "</td></tr>";
+        }).join("") + "</table></div>";
+    }
+    $("content").innerHTML = html;
+    bindBackBar();
+  }
+
+  /* ==================== LEADERBOARD ==================== */
+  function renderLeaderboard() {
+    var content = $("content");
+    content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading leaderboard…</p></div>';
+    bindBackBar();
+    apiOrNull("/api/leaderboard").then(function (rows) {
+      rows = rows || [];
+      var html = backBarHTML() + '<div class="section-title"><h3>Leaderboard</h3><span class="chip gold">Based on mock test results</span></div>';
+      if (!rows.length) {
+        html += '<div class="card empty"><h3 style="margin:0 0 0.4rem; color:var(--ink);">No mock test results yet</h3><p style="margin:0;">Attempt the full mock test to appear on the leaderboard.</p></div>';
+      } else {
+        html += '<div class="card"><table class="sched-table"><tr><th style="text-align:left;">Rank</th><th style="text-align:left;">Student</th><th>Score</th><th>Percentage</th></tr>' +
+          rows.map(function (r, i) {
+            var me = session && r.username === session.username;
+            var badge = i === 0 ? "&#129351;" : i === 1 ? "&#129352;" : i === 2 ? "&#129353;" : "#" + (i + 1);
+            return '<tr' + (me ? ' class="me-row"' : "") + "><td><b>" + badge + "</b></td><td><b>" + esc(r.name) + "</b>" + (me ? ' <span class="chip gold">You</span>' : "") + "</td><td><b>" + r.score + "/" + r.total + "</b></td><td>" + r.percentage + "%</td></tr>";
+          }).join("") + "</table></div>";
+      }
+      content.innerHTML = html;
+      bindBackBar();
+    });
+  }
+
+  /* ==================== FEE & ADMISSION ==================== */
+  function renderFee() {
+    var html = backBarHTML() +
+      '<div class="card fee-hero"><div style="display:flex; align-items:center; gap:0.8rem; margin-bottom:0.5rem;"><img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="52" height="52" style="border-radius:50%;" /><div><h3 style="margin:0;">Account Book — Fee &amp; Admission</h3><span style="color:rgba(255,255,255,0.82); font-size:0.9rem;">Your admission record and fee details</span></div></div>' +
+      '<div class="fee-amount">Rs 1,000</div><span style="color:rgba(255,255,255,0.85);">One-time fee for ASF Preparation</span></div>' +
+      '<div class="card" style="margin-bottom:1rem;"><h4 style="margin:0 0 0.8rem;">Your Fee Record</h4><table class="pattern-table">' +
+      "<tr><td>Student</td><td><b>" + esc(session.name) + "</b></td></tr>" +
+      "<tr><td>Username</td><td>" + esc(session.username) + "</td></tr>" +
+      "<tr><td>Course</td><td>" + esc(courseName(session.course)) + "</td></tr>" +
+      "<tr><td>Fee</td><td><b>Rs 1,000</b></td></tr>" +
+      "<tr><td>Payment Status</td><td><b style='color:var(--green-text);'>" + esc(session.fee_status || "Paid") + "</b></td></tr>" +
+      "<tr><td>Payment Method</td><td>" + esc(session.payment_method || "—") + "</td></tr>" +
+      "</table></div>" +
+      '<div class="card" style="margin-bottom:1rem;"><h4 style="margin:0 0 0.8rem;">How admission works</h4><ol class="steps-num">' +
+      "<li>Join the WhatsApp channel of Rozgar Pakistan Update.</li>" +
+      "<li>Pay the fee of Rs 1,000 by JazzCash / Easypaisa.</li>" +
+      "<li>Share the payment screenshot with the admin on WhatsApp.</li>" +
+      "<li>The admin will create your account and send you your email and password.</li>" +
+      "<li>Login with your email and password and start learning.</li>" +
+      "</ol></div>" +
+      '<div class="card" style="margin-bottom:1rem;"><h4 style="margin:0 0 0.8rem;">Fee Policy</h4><ul class="steps-num">' +
+      "<li>Rs 1,000 is the one-time fee for the complete ASF preparation.</li>" +
+      "<li>Lectures, handouts, practice quizzes and mock tests are all included.</li>" +
+      "<li>If you have a problem, contact the admin on WhatsApp.</li>" +
+      "</ul></div>" +
+      '<div style="display:flex; gap:0.6rem; flex-wrap:wrap;"><a class="btn gold" href="' + esc((socials.filter(function (s) { return s.key === "whatsapp"; })[0] || {}).url || "https://whatsapp.com/channel/0029Vb9YnAnI7Be6HjimDx3p") + '" target="_blank" rel="noopener">Open WhatsApp Channel</a>' +
+      '<button class="btn ghost" id="feeHelp">Contact Admin</button></div>';
+    $("content").innerHTML = html;
+    bindBackBar();
+    $("feeHelp").addEventListener("click", function () { showView("help"); });
+  }
+
+  /* ==================== HELP / INSTRUCTIONS ==================== */
+  function renderHelp() {
+    var html = backBarHTML() +
+      '<div class="card" style="padding:1.4rem 1.6rem; margin-bottom:1rem;"><h3 style="margin:0 0 0.5rem;">Instructions</h3><p style="margin:0; color:var(--ink-2);">Follow these steps to get the most out of your preparation.</p></div>' +
+      '<div class="card" style="padding:1.4rem 1.6rem; margin-bottom:1rem;"><h4 style="margin:0 0 0.8rem;">Daily Routine</h4><ol class="steps-num">' +
+      "<li>Login every day and open Lecture Schedule.</li>" +
+      "<li>Watch the lecture of the day (one lecture every day).</li>" +
+      "<li>Read the handout of that lecture and revise the key points.</li>" +
+      "<li>Attempt the lecture quiz — one attempt only.</li>" +
+      "<li>At the end of the week, attempt the Weekly Quiz of the subject.</li>" +
+      "<li>On Sundays, attempt the mock test of the subject.</li>" +
+      "<li>At the end, attempt the Full Mock Test (50 MCQs, 30 minutes) and check your result.</li>" +
+      "</ol></div>" +
+      '<div class="card" style="padding:1.4rem 1.6rem; margin-bottom:1rem;"><h4 style="margin:0 0 0.8rem;">Quiz Rules</h4><ol class="steps-num">' +
+      "<li>Each lecture quiz can be attempted only once.</li>" +
+      "<li>Select an answer, then press Done to lock it. You cannot change a locked answer.</li>" +
+      "<li>Unanswered questions count as wrong.</li>" +
+      "<li>When the timer ends, the test submits itself automatically.</li>" +
+      "<li>The result shows your score, subject-wise marks and the correct answers.</li>" +
+      "</ol></div>" +
+      '<div class="card" style="padding:1.4rem 1.6rem;"><h4 style="margin:0 0 0.8rem;">Contact &amp; Links</h4><p style="margin:0 0 0.5rem;">Rozgar Pakistan Update — WhatsApp Channel: <a href="https://whatsapp.com/channel/0029Vb9YnAnI7Be6HjimDx3p" target="_blank" rel="noopener">Open channel</a></p><p style="margin:0;">Facebook, Instagram and TikTok: @rozgarpakistanupdate</p></div>';
+    $("content").innerHTML = html;
+    bindBackBar();
+  }
+
+  /* ==================== ADMIN PANEL ==================== */
+  function renderAdmin() {
+    if (!session || session.role !== "admin") { showView("dashboard"); return; }
+    var content = $("content");
+    content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading admin panel…</p></div>';
+    bindBackBar();
+    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results")]).then(function (res) {
+      var students = res[0] || [];
+      var results = res[1] || [];
+      var html = backBarHTML() + '<div class="section-title"><h3>Admin Panel</h3><span class="chip">' + students.length + " students</span></div>" +
+        '<div class="stat-grid three" style="margin-bottom:1rem;">' +
+        '<div class="card stat"><span>Total Students</span><b>' + students.length + "</b></div>" +
+        '<div class="card stat"><span>Active Accounts</span><b>' + students.filter(function (s) { return s.status === "Active"; }).length + "</b></div>" +
+        '<div class="card stat"><span>Mock Tests Taken</span><b>' + results.filter(function (r) { return r.kind === "mock"; }).length + "</b></div></div>" +
+        '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Student</h4>' +
+        '<form id="adminAddForm" class="form-grid"><input class="input" id="admName" placeholder="Full name *" required /><input class="input" id="admUsername" placeholder="Username (no spaces) *" required /><input class="input" id="admEmail" type="email" placeholder="Email" /><input class="input" id="admWhats" placeholder="WhatsApp number" /><input class="input" id="admPass" type="password" placeholder="Password (min 6) *" required /><button class="btn gold" type="submit">Add Student</button></form>' +
+        '<p class="note">New accounts are created Active. The student can log in from any device with the username/email and password you set — the account lives in the database, not on one phone.</p></div>' +
+        '<div class="card" style="margin-bottom:1rem;"><div class="row-head"><h4>Students</h4><button class="btn small gold" id="exportStudentsCsv">Download CSV</button></div><table class="sched-table"><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Username / Email</th><th style="text-align:left;">Course</th><th>Status</th><th style="text-align:right;">Actions</th></tr>' +
+        students.map(function (s) {
+          return "<tr><td><b>" + esc(s.name) + "</b>" + (s.whatsapp ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.whatsapp) + "</span>" : "") + "</td><td>" + esc(s.username) + "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.email || "—") + "</span></td><td>" + esc(s.course || "asf") + '</td><td><span class="chip' + (s.status === "Active" ? " gold" : "") + '">' + esc(s.status) + '</span></td><td style="text-align:right;"><button class="btn small ghost" data-toggle-student="' + s.id + '" data-status="' + s.status + '">' + (s.status === "Active" ? "Disable" : "Enable") + '</button> <button class="btn small ghost" data-del-student="' + s.id + '" data-name="' + esc(s.name) + '">Delete</button></td></tr>';
+        }).join("") + "</table></div>" +
+        '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Assignment</h4>' +
+        '<form id="adminAssignForm" class="form-grid"><input class="input" id="asgTitle" placeholder="Assignment title *" required /><select class="input" id="asgSubject"><option value="">General</option>' + subjects.map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="asgDue" placeholder="Due date (e.g. 20 Dec 2026)" /><input class="input" id="asgFile" placeholder="File link (optional)" /><input class="input" id="asgDetail" placeholder="Details (optional)" /><button class="btn gold" type="submit">Add Assignment</button></form></div>' +
+        '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Handout</h4>' +
+        '<form id="adminHandoutForm" class="form-grid"><input class="input" id="hndTitle" placeholder="Handout title *" required /><select class="input" id="hndSubject">' + subjects.map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="hndFile" placeholder="File URL (Drive link) *" required /><button class="btn gold" type="submit">Add Handout</button></form>' +
+        '<p class="note">Upload the file to Google Drive and paste the link here — the LMS stores the link, not the file.</p></div>' +
+        '<div class="card"><div class="row-head"><h4>Results</h4><button class="btn small gold" id="exportResultsCsv">Download CSV</button></div><table class="sched-table"><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Test</th><th>Score</th><th>Date</th></tr>' +
+        (results.slice(0, 50).map(function (r) {
+          return "<tr><td><b>" + esc(r.student_name || r.username || "") + "</b></td><td>" + esc(r.title) + "</td><td><b>" + r.score + "/" + r.total + "</b></td><td>" + new Date(r.taken_at).toLocaleDateString() + "</td></tr>";
+        }).join("") || '<tr><td colspan="4" style="color:var(--muted);">No results yet.</td></tr>') + "</table></div>";
+      content.innerHTML = html;
+      bindBackBar();
+      $("adminAddForm").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var body = { name: $("admName").value.trim(), username: $("admUsername").value.trim(), email: $("admEmail").value.trim(), whatsapp: $("admWhats").value.trim(), password: $("admPass").value, course: "asf" };
+        if (!body.name || !body.username || !body.password) { toast("Name, username and password are required."); return; }
+        if (body.password.length < 6) { toast("Password must be at least 6 characters."); return; }
+        api("/api/admin/students", { method: "POST", body: body }).then(function () { toast("Student added: " + body.name); renderAdmin(); }).catch(function (err) { toast(err.message); });
+      });
+      content.querySelectorAll("[data-toggle-student]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var id = b.getAttribute("data-toggle-student");
+          var next = b.getAttribute("data-status") === "Active" ? "Inactive" : "Active";
+          api("/api/admin/students/" + id, { method: "PATCH", body: { status: next } }).then(function () { toast("Student access " + next.toLowerCase() + "."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+        });
+      });
+      content.querySelectorAll("[data-del-student]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var id = b.getAttribute("data-del-student");
+          openConfirm("Delete student <b>" + esc(b.getAttribute("data-name")) + "</b>? Their results will also be deleted.", "Yes, Delete", function () {
+            api("/api/admin/students/" + id, { method: "DELETE" }).then(function () { toast("Student deleted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+          });
+        });
+      });
+      $("exportStudentsCsv").addEventListener("click", function () {
+        downloadCsv("students.csv", [["Name", "Username", "Email", "Course", "Status", "WhatsApp", "Joined"]].concat(students.map(function (s) { return [s.name, s.username, s.email || "", s.course || "", s.status, s.whatsapp || "", s.created_at || ""]; })));
+      });
+      $("exportResultsCsv").addEventListener("click", function () {
+        downloadCsv("results.csv", [["Student", "Username", "Test", "Score", "Total", "Date"]].concat(results.map(function (r) { return [r.student_name || "", r.username || "", r.title, r.score, r.total, r.taken_at || ""]; })));
+      });
+      $("adminAssignForm").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var body = { title: $("asgTitle").value.trim(), subject: $("asgSubject").value, due_date: $("asgDue").value.trim(), file_url: $("asgFile").value.trim(), detail: $("asgDetail").value.trim() };
+        if (!body.title) { toast("Title is required."); return; }
+        api("/api/admin/assignments", { method: "POST", body: body }).then(function () { toast("Assignment added."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+      });
+      $("adminHandoutForm").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var body = { title: $("hndTitle").value.trim(), subject: $("hndSubject").value, file_url: $("hndFile").value.trim() };
+        if (!body.title || !body.file_url) { toast("Title and file URL are required."); return; }
+        api("/api/admin/handouts", { method: "POST", body: body }).then(function () { toast("Handout added."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+      });
+    });
+  }
+
+  function downloadCsv(filename, rows) {
+    var csv = rows.map(function (r) { return r.map(function (c) { return '"' + String(c == null ? "" : c).replace(/"/g, '""') + '"'; }).join(","); }).join("\r\n");
+    var blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 800);
+    toast(filename + " downloaded.");
+  }
+
+  /* ---------------- confirm modal ---------------- */
+  var confirmCb = null;
+  function openConfirm(text, okLabel, cb) {
+    $("confirmText").innerHTML = text;
+    $("confirmYes").textContent = okLabel || "Yes";
+    confirmCb = cb;
+    $("confirmModal").classList.remove("hidden");
+    document.body.classList.add("modal-open");
+  }
+  function closeConfirm() {
+    $("confirmModal").classList.add("hidden");
+    document.body.classList.remove("modal-open");
+    confirmCb = null;
+  }
+  $("confirmYes").addEventListener("click", function () { var cb = confirmCb; closeConfirm(); if (cb) cb(); });
+  $("confirmNo").addEventListener("click", closeConfirm);
+  $("confirmModal").addEventListener("click", function (e) { if (e.target === $("confirmModal")) closeConfirm(); });
+
+  /* ---------------- WhatsApp float ---------------- */
+  $("waFloat").addEventListener("click", function () {
+    var wa = socials.filter(function (s) { return s.key === "whatsapp"; })[0];
+    window.open(wa ? wa.url : "https://whatsapp.com/channel/0029Vb9YnAnI7Be6HjimDx3p", "_blank", "noopener");
+  });
+
+  boot();
+})();

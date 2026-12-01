@@ -1,0 +1,2860 @@
+{
+ "PREP_COURSES": [
+  {
+   "id": "asf",
+   "name": "ASF Preparation",
+   "desc": "Airports Security Force written test — English, Mathematics, General Knowledge, Islamiat and ASF Act."
+  },
+  {
+   "id": "ppsc",
+   "name": "PPSC Preparation",
+   "desc": "Punjab Public Service Commission tests — coming soon."
+  },
+  {
+   "id": "kppsc",
+   "name": "KPPSC Preparation",
+   "desc": "Khyber Pakhtunkhwa Public Service Commission tests — coming soon."
+  },
+  {
+   "id": "punjabpolice",
+   "name": "Punjab Police Preparation",
+   "desc": "Punjab Police recruitment tests — coming soon."
+  },
+  {
+   "id": "fpsc",
+   "name": "FPSC Preparation",
+   "desc": "Federal Public Service Commission tests — coming soon."
+  }
+ ],
+ "SUBJECTS": [
+  {
+   "id": "english",
+   "name": "English",
+   "short": "Grammar, vocabulary and sentence correction",
+   "color": "#0e5c3b",
+   "soft": "var(--green-50)",
+   "icon": "book",
+   "desc": "English is a major part of the ASF written test. This subject covers grammar, vocabulary and sentence correction — the areas where most ASF test questions come from.",
+   "topics": [
+    {
+     "title": "Parts of Speech",
+     "lectures": [
+      [
+       "Noun, Pronoun & Verb — Basics",
+       "12 min"
+      ],
+      [
+       "Adjective, Adverb & Conjunction",
+       "11 min"
+      ]
+     ],
+     "notes": [
+      "Every word in a sentence belongs to one of 8 parts of speech, based on the job it does.",
+      "A noun names a person, place or thing; a pronoun replaces a noun; a verb shows an action or state.",
+      "Most test questions ask you to identify the part of speech of a given word."
+     ]
+    },
+    {
+     "title": "Tenses — Present, Past, Future",
+     "lectures": [
+      [
+       "Present Indefinite & Continuous",
+       "14 min"
+      ],
+      [
+       "Past & Future Tenses + Practice",
+       "15 min"
+      ]
+     ],
+     "notes": [
+      "Identify a tense from its helping verb and the form of the main verb.",
+      "Present Indefinite is used for daily routines — 'He goes to school.'",
+      "Signal words: yesterday = Past, tomorrow = Future, always / usually = Present Indefinite."
+     ]
+    },
+    {
+     "title": "Synonyms & Antonyms",
+     "lectures": [
+      [
+       "Most Repeated Synonyms (ASF Past Papers)",
+       "13 min"
+      ],
+      [
+       "Antonyms — Opposite Words Practice",
+       "10 min"
+      ]
+     ],
+     "notes": [
+      "Learn the words repeated in past papers first — Rapid = Fast, Ancient = Old.",
+      "For antonyms, first understand the meaning of the word, then choose its opposite.",
+      "Make a list of 10 new words every day and revise them."
+     ]
+    },
+    {
+     "title": "Prepositions",
+     "lectures": [
+      [
+       "In, On, At — Time & Place",
+       "11 min"
+      ],
+      [
+       "Common Preposition Mistakes",
+       "9 min"
+      ]
+     ],
+     "notes": [
+      "For time: at (clock time), on (day / date), in (month / year).",
+      "'Good at', 'afraid of', 'interested in' are fixed pairs — memorise them.",
+      "For place: 'in' is used for large areas, 'at' for an exact point."
+     ]
+    },
+    {
+     "title": "Active & Passive Voice",
+     "lectures": [
+      [
+       "Passive Voice Rules",
+       "13 min"
+      ],
+      [
+       "Tense-wise Passive Practice",
+       "12 min"
+      ]
+     ],
+     "notes": [
+      "In passive voice the object becomes the subject and 'be + 3rd form' is used.",
+      "Present Indefinite: is / am / are + V3. Past Indefinite: was / were + V3.",
+      "'By + doer' comes at the end, but it is often omitted."
+     ]
+    },
+    {
+     "title": "Narration & Sentence Correction",
+     "lectures": [
+      [
+       "Direct / Indirect Speech Rules",
+       "14 min"
+      ],
+      [
+       "Common Errors — Final Practice",
+       "12 min"
+      ]
+     ],
+     "notes": [
+      "In reported speech the tense moves one step back (present becomes past).",
+      "'Said to' changes to 'told', and 'that' is used as the connector.",
+      "In correction questions, check subject-verb agreement first."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "maths",
+   "name": "Mathematics",
+   "short": "Percentage, average, ratio and basic algebra",
+   "color": "#9a720f",
+   "soft": "var(--gold-soft)",
+   "icon": "calc",
+   "desc": "Mathematics questions are solved by practice, not by formulas alone. Every topic includes shortcuts and solved examples.",
+   "topics": [
+    {
+     "title": "Percentage",
+     "lectures": [
+      [
+       "Percentage — Basic Concept",
+       "12 min"
+      ],
+      [
+       "Percentage Shortcuts & Practice",
+       "13 min"
+      ]
+     ],
+     "notes": [
+      "Percentage means 'out of every 100' — x% = x/100.",
+      "To find the percentage of a number, multiply the number by the percentage and divide by 100.",
+      "25% = 1/4, 50% = 1/2, 75% = 3/4 — memorising these fractions saves time."
+     ]
+    },
+    {
+     "title": "Ratio & Proportion",
+     "lectures": [
+      [
+       "Writing a Ratio in Simple Form",
+       "10 min"
+      ],
+      [
+       "Dividing a Total in a Ratio",
+       "11 min"
+      ]
+     ],
+     "notes": [
+      "A ratio compares two quantities — always write it in its simplest form.",
+      "To divide a total, first add the ratio parts, then calculate each share.",
+      "Example: in the ratio 3:5, if the total is 40, the smaller share = 40 x 3/8 = 15."
+     ]
+    },
+    {
+     "title": "Average",
+     "lectures": [
+      [
+       "Average Formula and Examples",
+       "11 min"
+      ],
+      [
+       "Difficult Average Questions — Tricks",
+       "12 min"
+      ]
+     ],
+     "notes": [
+      "Average = sum of all numbers / total count.",
+      "If the average and count are known, sum = average x count.",
+      "When a new number is added, update the total sum first, then find the new average."
+     ]
+    },
+    {
+     "title": "Profit & Loss",
+     "lectures": [
+      [
+       "Cost Price, Selling Price & Profit",
+       "12 min"
+      ],
+      [
+       "Profit / Loss Percentage",
+       "11 min"
+      ]
+     ],
+     "notes": [
+      "Profit = Selling Price - Cost Price. Loss = Cost Price - Selling Price.",
+      "Profit percentage is always calculated on the Cost Price.",
+      "Discount is always given on the Marked Price, not the Cost Price."
+     ]
+    },
+    {
+     "title": "Simple Interest & Algebra Basics",
+     "lectures": [
+      [
+       "Simple Interest Formula (SI = PRT/100)",
+       "10 min"
+      ],
+      [
+       "Algebra — Solving Equations",
+       "13 min"
+      ]
+     ],
+     "notes": [
+      "SI = (Principal x Rate x Time) / 100 — identify all three values from the question.",
+      "When a term moves to the other side of an equation, its sign changes.",
+      "x + 7 = 15, so x = 15 - 7 = 8. Always check the answer by putting it back in the equation."
+     ]
+    },
+    {
+     "title": "Number Series & Fractions",
+     "lectures": [
+      [
+       "Number Series Patterns",
+       "12 min"
+      ],
+      [
+       "Converting Fractions to Percentages",
+       "9 min"
+      ]
+     ],
+     "notes": [
+      "In a series, first check the difference, then check the multiply / divide pattern.",
+      "2, 6, 12, 20 — the differences are 4, 6, 8, so the next difference is 10 and the next number is 30.",
+      "To convert a fraction to a percentage, multiply by 100: 3/4 = 75%."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "gk",
+   "name": "General Knowledge",
+   "short": "Pakistan studies, world GK and everyday science",
+   "color": "#7a4a12",
+   "soft": "var(--amber-soft)",
+   "icon": "globe",
+   "desc": "Pakistan's history and geography, world capitals and everyday science — the general knowledge that is asked again and again in the ASF test. Pakistan Studies is included in this subject.",
+   "topics": [
+    {
+     "title": "Pakistan Movement — 1857 to 1947",
+     "lectures": [
+      [
+       "War of Independence 1857 & Sir Syed Ahmed Khan",
+       "13 min"
+      ],
+      [
+       "Pakistan Resolution 1940 & 14 August 1947",
+       "12 min"
+      ]
+     ],
+     "notes": [
+      "The Pakistan Resolution was presented in Lahore on 23 March 1940 by A.K. Fazlul Haq.",
+      "Pakistan came into being on 14 August 1947.",
+      "Quaid-e-Azam Muhammad Ali Jinnah was the first Governor General of Pakistan."
+     ]
+    },
+    {
+     "title": "Geography of Pakistan",
+     "lectures": [
+      [
+       "Provinces, Rivers & Mountains",
+       "12 min"
+      ],
+      [
+       "Dams, Deserts & Important Places",
+       "11 min"
+      ]
+     ],
+     "notes": [
+      "Balochistan is the largest province of Pakistan by area.",
+      "The Indus is the longest river of Pakistan.",
+      "K2 is the second highest mountain in the world and is located in the Karakoram range."
+     ]
+    },
+    {
+     "title": "Constitution & Government",
+     "lectures": [
+      [
+       "Constitutions of 1956, 1962 & 1973",
+       "12 min"
+      ],
+      [
+       "Structure of Government — Basics",
+       "10 min"
+      ]
+     ],
+     "notes": [
+      "The first constitution of Pakistan was made in 1956.",
+      "The current constitution is the Constitution of 1973.",
+      "Pakistan is a parliamentary republic — the President is the head of state and the Prime Minister is the head of government."
+     ]
+    },
+    {
+     "title": "World GK — Capitals & Organizations",
+     "lectures": [
+      [
+       "Important Capitals & Currencies",
+       "11 min"
+      ],
+      [
+       "UNO, SAARC & International Organizations",
+       "10 min"
+      ]
+     ],
+     "notes": [
+      "The headquarters of the United Nations is in New York, USA.",
+      "The capital of Turkey is Ankara, not Istanbul.",
+      "The headquarters of SAARC is in Kathmandu, Nepal."
+     ]
+    },
+    {
+     "title": "Everyday Science",
+     "lectures": [
+      [
+       "Science in Daily Life",
+       "12 min"
+      ],
+      [
+       "Human Body & Inventions",
+       "11 min"
+      ]
+     ],
+     "notes": [
+      "The chemical formula of water is H2O; nitrogen is the most abundant gas in air (78%).",
+      "The human body has 206 bones.",
+      "The speed of light is 3 x 10^8 m/s — the fastest speed in the universe."
+     ]
+    },
+    {
+     "title": "Sports, Awards & Current Affairs",
+     "lectures": [
+      [
+       "Sports of Pakistan & the National Game",
+       "9 min"
+      ],
+      [
+       "Current Affairs — Important News of the Month",
+       "12 min"
+      ]
+     ],
+     "notes": [
+      "Hockey is the national game of Pakistan.",
+      "Nishan-e-Haider is the highest military award of Pakistan.",
+      "For current affairs, follow the daily headlines and the official ASF website joinasf.gov.pk."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "islamiat",
+   "name": "Islamiat",
+   "short": "Quran, Seerat-e-Nabi (PBUH) and Islamic history",
+   "color": "#0c4a30",
+   "soft": "var(--green-50)",
+   "icon": "moon",
+   "desc": "Quran and Sunnah, Seerat-e-Nabi (PBUH), Ghazwat and Islamic history — the questions that appear in almost every competitive test.",
+   "topics": [
+    {
+     "title": "Quran — Basic Information",
+     "lectures": [
+      [
+       "Surahs, Paras & the First Revelation",
+       "12 min"
+      ],
+      [
+       "Famous Surahs and Their Topics",
+       "11 min"
+      ]
+     ],
+     "notes": [
+      "The Holy Quran has 114 Surahs and 30 Paras.",
+      "The first revelation consisted of the opening verses of Surah Al-Alaq.",
+      "Surah Al-Baqarah is the longest Surah, with 286 verses."
+     ]
+    },
+    {
+     "title": "Seerat-e-Nabi (PBUH)",
+     "lectures": [
+      [
+       "From Birth to the Declaration of Prophethood",
+       "14 min"
+      ],
+      [
+       "Makki and Madani Life",
+       "13 min"
+      ]
+     ],
+     "notes": [
+      "The Holy Prophet (PBUH) was born in Makkah in Aam-ul-Feel (571 AD).",
+      "The Hijrat to Madina took place in 622 AD — the Islamic (Hijri) calendar starts from here.",
+      "The first revelation came in Ghar-e-Hira when the Prophet (PBUH) was 40 years old."
+     ]
+    },
+    {
+     "title": "Pillars of Islam & Faith",
+     "lectures": [
+      [
+       "The 5 Pillars of Islam",
+       "10 min"
+      ],
+      [
+       "Iman-e-Mufassal & Iman-e-Mujmal",
+       "10 min"
+      ]
+     ],
+     "notes": [
+      "The 5 pillars of Islam: Kalima, Namaz, Roza, Zakat, Hajj.",
+      "Zakat is obligatory at the rate of 2.5% on wealth above the nisab.",
+      "Hajj is obligatory once in a lifetime, only for those who can afford it."
+     ]
+    },
+    {
+     "title": "Ghazwat & Islamic History",
+     "lectures": [
+      [
+       "Ghazwa Badr, Uhud & Khandaq",
+       "13 min"
+      ],
+      [
+       "The Era of Khulafa-e-Rashideen",
+       "12 min"
+      ]
+     ],
+     "notes": [
+      "Ghazwa-e-Badr took place in 2 Hijri — the Muslims were 313 against about 1,000.",
+      "The first Caliph was Hazrat Abu Bakr Siddique (RA).",
+      "The conquest of Makkah took place in 8 Hijri."
+     ]
+    },
+    {
+     "title": "Prophets (AS)",
+     "lectures": [
+      [
+       "From Hazrat Adam (AS) to Hazrat Nuh (AS)",
+       "11 min"
+      ],
+      [
+       "Hazrat Ibrahim (AS), Musa (AS) & Isa (AS)",
+       "12 min"
+      ]
+     ],
+     "notes": [
+      "Hazrat Nuh (AS) built the Ark on the command of Allah.",
+      "Hazrat Ibrahim (AS) is called 'Khalilullah'.",
+      "The Taurat was revealed to Hazrat Musa (AS), the Zabur to Hazrat Dawood (AS), and the Injeel to Hazrat Isa (AS)."
+     ]
+    },
+    {
+     "title": "Angels, Books & the Hereafter",
+     "lectures": [
+      [
+       "The Major Angels and Their Duties",
+       "10 min"
+      ],
+      [
+       "Heavenly Books — Complete Overview",
+       "10 min"
+      ]
+     ],
+     "notes": [
+      "Hazrat Jibrael (AS) is responsible for bringing revelation.",
+      "Hazrat Mikael (AS) is associated with rain and sustenance.",
+      "The four major heavenly books are Taurat, Zabur, Injeel and Quran — the Quran is the last and protected book."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "asf",
+   "name": "ASF Act",
+   "short": "ASF Act 1975 - complete 100 MCQs video series",
+   "color": "#0a3524",
+   "soft": "var(--green-100)",
+   "icon": "shield",
+   "img": "ASSET:img",
+   "desc": "The complete ASF Act 1975, taught through the 100-MCQ video series of Educate Pakistan with Muhammad Nasir: 9 lectures (Q1-Q100), a handout and a quiz with every lecture, the full 100-MCQ video, and two Sunday mock tests. ASF Act is completed first, from 7 to 20 December 2026.",
+   "topics": [
+    {
+     "title": "Lecture 1 - MCQs Q1-Q10",
+     "date": "Monday, 7 December 2026",
+     "lectures": [
+      [
+       "ASF Act 1975 MCQs - Lecture 1 (Q1-Q10) with Explanations",
+       "9:31",
+       "znftVADXyX0"
+      ]
+     ],
+     "notes": [
+      "ASF = Airport Security Force, established in 1976 under Act No. LXXVII of 1975.",
+      "Headquarters: Karachi. Motto: 'Firm and Courteous'. ASF is a Federal Government agency working across Pakistan.",
+      "Current DG ASF: Maj Gen Shoaib Bin Akram (assumed command 13 September 2025)."
+     ],
+     "mcqs": [
+      {
+       "q": "ASF stands for?",
+       "opts": [
+        "Airport Security Force",
+        "Airports Security Force",
+        "Aviation Security Force",
+        "Air Safety Force"
+       ],
+       "a": 0,
+       "ex": "A = Airport, S = Security, F = Force. ASF stands for Airport Security Force."
+      },
+      {
+       "q": "Airport Security Force (ASF) was established in?",
+       "opts": [
+        "1975",
+        "1976",
+        "1983",
+        "2013"
+       ],
+       "a": 1,
+       "ex": "The law (the ASF Act) was made in 1975, but the department was established and started working in 1976."
+      },
+      {
+       "q": "ASF was established in 1976 under which Act?",
+       "opts": [
+        "Act No. LXXVII of 1975",
+        "Act No. V of 1881",
+        "Act No. X of 1983",
+        "Act No. XII of 2013"
+       ],
+       "a": 0,
+       "ex": "LXXVII = 77 (L=50, X=10, X=10, V=5, II=2). ASF was established under Act No. LXXVII of 1975."
+      },
+      {
+       "q": "Initially, when ASF started working, under which directorate did it work?",
+       "opts": [
+        "10th Directorate of the Department of Civil Aviation",
+        "Ministry of Defence",
+        "Pakistan Civil Aviation Authority",
+        "Ministry of Aviation"
+       ],
+       "a": 0,
+       "ex": "When ASF was first formed, it worked under the 10th Directorate of the Department of Civil Aviation."
+      },
+      {
+       "q": "Where is the headquarters of the Airport Security Force located?",
+       "opts": [
+        "Islamabad",
+        "Lahore",
+        "Karachi",
+        "Peshawar"
+       ],
+       "a": 2,
+       "ex": "Headquarters ASF is at B-280, Old Area, Karachi."
+      },
+      {
+       "q": "What is the motto of the Airport Security Force?",
+       "opts": [
+        "Firm and Courteous",
+        "Serve and Protect",
+        "Duty First",
+        "Alert and Brave"
+       ],
+       "a": 0,
+       "ex": "'Firm' means staying strong on principles and upholding the law; 'Courteous' means polite and well-mannered, because ASF deals with the public."
+      },
+      {
+       "q": "The jurisdiction of the Airport Security Force is...",
+       "opts": [
+        "Only Karachi",
+        "Federal Territory only",
+        "The whole of Pakistan",
+        "Armed Forces installations only"
+       ],
+       "a": 2,
+       "ex": "ASF provides security for all airports across Pakistan. The Federal Territory has the Federal Police, and every armed force has its own police."
+      },
+      {
+       "q": "What is the special jurisdiction of the Airport Security Force?",
+       "opts": [
+        "Airports only",
+        "Airport buildings only",
+        "Aircraft on the ground or in the air only",
+        "All of these"
+       ],
+       "a": 3,
+       "ex": "ASF secures airports, airport buildings and aircraft, whether on the ground or in the air; its personnel also travel inside the aircraft."
+      },
+      {
+       "q": "The Airport Security Force is a ___ agency.",
+       "opts": [
+        "Provincial",
+        "Military",
+        "Autonomous",
+        "Federal Government"
+       ],
+       "a": 3,
+       "ex": "ASF is not a provincial agency, not military and not an autonomous body - it is a Federal Government institution."
+      },
+      {
+       "q": "Who is the current Director General (DG) of ASF?",
+       "opts": [
+        "Maj Gen Shoaib Bin Akram",
+        "Group Captain Muhammad Yahya Khan",
+        "Brig (Retd) Salman Khaliq Qureshi",
+        "None of these"
+       ],
+       "a": 0,
+       "ex": "Maj Gen Shoaib Bin Akram is the current DG ASF; he assumed command on 13 September 2025. (Group Captain Muhammad Yahya Khan was the first DG.)"
+      }
+     ]
+    },
+    {
+     "title": "Lecture 2 - MCQs Q11-Q20",
+     "date": "Tuesday, 8 December 2026",
+     "lectures": [
+      [
+       "ASF Act 1975 MCQs - Lecture 2 (Q11-Q20) with Explanations",
+       "9:30",
+       "kq7cl3mB_b8"
+      ]
+     ],
+     "notes": [
+      "First DG: Group Captain Muhammad Yahya Khan. The DG's term is three years.",
+      "ASF worked under Civil Aviation until 1983, then under the Ministry of Defence.",
+      "ASF started with 2,870 personnel and 7 airports; it now secures 42 airports of Pakistan."
+     ],
+     "mcqs": [
+      {
+       "q": "Who was the first DG of the ASF?",
+       "opts": [
+        "Group Captain Muhammad Yahya Khan",
+        "Maj Gen Shoaib Bin Akram",
+        "Brig (Retd) Salman Khaliq Qureshi",
+        "None of these"
+       ],
+       "a": 0,
+       "ex": "Group Captain Muhammad Yahya Khan was the first Director General of the Airport Security Force."
+      },
+      {
+       "q": "What is the term of the DG ASF?",
+       "opts": [
+        "Two years",
+        "Three years",
+        "Four years",
+        "Five years"
+       ],
+       "a": 1,
+       "ex": "The DG ASF is appointed for a term of three years."
+      },
+      {
+       "q": "Which of the following is NOT a subsidiary of the Airport Security Force?",
+       "opts": [
+        "Running schools and colleges",
+        "Running medical centres",
+        "Land and housing work",
+        "None of these are subsidiaries of ASF"
+       ],
+       "a": 3,
+       "ex": "ASF's only job is to provide security for airports; it has no other business, so none of these are its subsidiaries."
+      },
+      {
+       "q": "How many personnel does the Airport Security Force have (round figure)?",
+       "opts": [
+        "8,945",
+        "14,560",
+        "2,870",
+        "42,000"
+       ],
+       "a": 1,
+       "ex": "ASF is a 14,560 personnel organisation (round figure), as stated in the lecture."
+      },
+      {
+       "q": "The Airport Security Force is authorised to work...",
+       "opts": [
+        "Within the limits of the airport",
+        "Outside the limits of the airport",
+        "In the whole city",
+        "Only on the runways"
+       ],
+       "a": 0,
+       "ex": "All ASF powers and jurisdiction apply within the airport premises and boundary; as soon as personnel step outside the gate, those powers end."
+      },
+      {
+       "q": "When was ASF separated from the Department of Civil Aviation and attached to the Ministry of Defence?",
+       "opts": [
+        "1976",
+        "1983",
+        "2013",
+        "2025"
+       ],
+       "a": 1,
+       "ex": "ASF worked under Civil Aviation until 1983, then it came under the Ministry of Defence."
+      },
+      {
+       "q": "When did the Airport Security Force start working under the Ministry of Aviation?",
+       "opts": [
+        "1983",
+        "2001",
+        "2013",
+        "2025"
+       ],
+       "a": 2,
+       "ex": "ASF started working under the Ministry of Aviation in 2013. In 2025 the Aviation Division was merged into the Ministry of Defence, under which ASF continues to work."
+      },
+      {
+       "q": "ASF started its journey in 1976 with how many personnel?",
+       "opts": [
+        "2,870",
+        "8,945",
+        "14,560",
+        "25,000"
+       ],
+       "a": 0,
+       "ex": "ASF started in 1976 with an initial strength of 2,870 personnel."
+      },
+      {
+       "q": "Initially, ASF was mandated to provide security to how many major airports of Pakistan?",
+       "opts": [
+        "Seven",
+        "Twelve",
+        "Twenty-five",
+        "Forty-two"
+       ],
+       "a": 0,
+       "ex": "Initially ASF was mandated to provide security to seven major airports of Pakistan."
+      },
+      {
+       "q": "Subsequently, ASF was mandated to provide security to how many airports of Pakistan?",
+       "opts": [
+        "25",
+        "42",
+        "80",
+        "158"
+       ],
+       "a": 1,
+       "ex": "ASF is now mandated to secure 42 airports, with 8,945 security personnel."
+      }
+     ]
+    },
+    {
+     "title": "Lecture 3 - MCQs Q21-Q30",
+     "date": "Wednesday, 9 December 2026",
+     "lectures": [
+      [
+       "ASF Act 1975 MCQs - Lecture 3 (Q21-Q30) with Explanations",
+       "9:36",
+       "rePXHpbYyc8"
+      ]
+     ],
+     "notes": [
+      "ASF secures 25 operational airports - 12 international and 13 domestic.",
+      "AVSEC means Aviation Security, based on human, technical and system security.",
+      "ASF can search and arrest without a warrant within airport limits."
+     ],
+     "mcqs": [
+      {
+       "q": "Which of the following are legal functions and authorities of ASF under the ASF Act 1975?",
+       "opts": [
+        "Airport security and system security",
+        "Aircraft security and passenger security",
+        "Maintenance of law and order and VIP security within the airport",
+        "All of these are legal functions"
+       ],
+       "a": 3,
+       "ex": "Airport security, system security, aircraft security, passenger security, maintenance of law and order and VIP security within the airport are all legal functions of ASF under the 1975 Act."
+      },
+      {
+       "q": "How many operational airports in Pakistan is ASF securing?",
+       "opts": [
+        "12",
+        "13",
+        "25",
+        "42"
+       ],
+       "a": 2,
+       "ex": "There are 25 operational airports (12 international + 13 domestic). Operational means airports from where flying is taking place."
+      },
+      {
+       "q": "How many international airports are secured by ASF?",
+       "opts": [
+        "10",
+        "12",
+        "13",
+        "25"
+       ],
+       "a": 1,
+       "ex": "ASF secures 12 international airports of Pakistan."
+      },
+      {
+       "q": "How many domestic airports are secured by ASF?",
+       "opts": [
+        "12",
+        "13",
+        "15",
+        "29"
+       ],
+       "a": 1,
+       "ex": "ASF secures 13 domestic airports of Pakistan."
+      },
+      {
+       "q": "What does 'AVSEC' stand for?",
+       "opts": [
+        "Aviation Security",
+        "Airport Validity Security",
+        "Action Security",
+        "Aviation Section"
+       ],
+       "a": 0,
+       "ex": "AV = Aviation, SEC = Security. AVSEC stands for Aviation Security."
+      },
+      {
+       "q": "Aviation Security is based on...",
+       "opts": [
+        "Human security",
+        "Technical security",
+        "System security",
+        "All of the above"
+       ],
+       "a": 3,
+       "ex": "Aviation Security is based on human, technical and system security - all three are used."
+      },
+      {
+       "q": "ASF has the authority to search a person's baggage, search any person, or arrest someone - with what authority?",
+       "opts": [
+        "With a warrant",
+        "Without a warrant",
+        "With the consent of the DG",
+        "With the consent of the Civil Aviation Authority"
+       ],
+       "a": 1,
+       "ex": "Every ASF personnel can search a person on doubt, without any warrant or permission; if illegal items are found, they can also arrest without a warrant."
+      },
+      {
+       "q": "The authority of ASF is the same as the police station in-charge (SHO) under...?",
+       "opts": [
+        "The Police Act of 1881 (Act No. 5) and the CrPC (Act No. 5)",
+        "The Pakistan Army Act 1952",
+        "The ASF Act only",
+        "The Customs Act 1969"
+       ],
+       "a": 0,
+       "ex": "The Police Act of 1881 (Act No. 5) and the Criminal Procedure Code (Act No. 5) give ASF personnel the same powers as an SHO."
+      },
+      {
+       "q": "ASF exercises its duty within...",
+       "opts": [
+        "Aerodromes",
+        "Terminal buildings",
+        "Runways",
+        "All of the above"
+       ],
+       "a": 3,
+       "ex": "Aerodromes (airfields), terminal buildings such as Jinnah International Karachi and Allama Iqbal Lahore, and runways are all ASF's responsibility, with posts and patrolling."
+      },
+      {
+       "q": "When was Jinnah International Airport attacked by terrorists?",
+       "opts": [
+        "8 June 2014",
+        "25 April 1987",
+        "12 March 1988",
+        "16 December 2014"
+       ],
+       "a": 0,
+       "ex": "Jinnah International Airport Karachi was attacked by terrorists on 8 June 2014."
+      }
+     ]
+    },
+    {
+     "title": "Lecture 4 - MCQs Q31-Q40",
+     "date": "Thursday, 10 December 2026",
+     "lectures": [
+      [
+       "ASF Act 1975 MCQs - Lecture 4 (Q31-Q40) with Explanations",
+       "7:55",
+       "KxXErMcC-c8"
+      ]
+     ],
+     "notes": [
+      "Only three persons, including the driver, are allowed in a vehicle entering the airport.",
+      "VIP lanes at arrival pick-up are for officers of Grade 20 and above.",
+      "Desi ghee and honey are not allowed in baggage - they are liquids and flammable."
+     ],
+     "mcqs": [
+      {
+       "q": "Who is the current Deputy Director of ASF?",
+       "opts": [
+        "Brig (Retd) Salman Khaliq Qureshi",
+        "Group Captain Muhammad Yahya Khan",
+        "Maj Gen Shoaib Bin Akram",
+        "None of these"
+       ],
+       "a": 0,
+       "ex": "Brig (Retd) Salman Khaliq Qureshi is the Deputy Director ASF, as stated in the lecture (November 2026)."
+      },
+      {
+       "q": "Miscreants started firing at Jacobabad Airport. When did they attack Jacobabad Airport?",
+       "opts": [
+        "25 April 1987",
+        "12 March 1988",
+        "8 June 2014",
+        "5 May 1990"
+       ],
+       "a": 0,
+       "ex": "Jacobabad Airport was attacked on 25 April 1987."
+      },
+      {
+       "q": "On 12 March 1988, which Airbus was attacked by Afghan citizens cultivated by KHAD?",
+       "opts": [
+        "PIA Airbus A300",
+        "Airblue Airbus A320",
+        "Shaheen Air Boeing 737",
+        "SereneAir Airbus A330"
+       ],
+       "a": 0,
+       "ex": "A PIA (Pakistan International Airlines) Airbus A300 was attacked on 12 March 1988 by Afghan citizens cultivated by KHAD."
+      },
+      {
+       "q": "Why are there long queues of vehicles at airport entry check-points?",
+       "opts": [
+        "Lack of staff",
+        "Due to multiple flight operations",
+        "Bad weather",
+        "Road construction"
+       ],
+       "a": 1,
+       "ex": "Multiple flights arrive and depart at the same time, so many passengers and the people seeing them off or receiving them cause long queues."
+      },
+      {
+       "q": "Sometimes visitors are not allowed to enter the airport. Whose instructions are these?",
+       "opts": [
+        "DG ASF instructions",
+        "Government of Pakistan (GOP) instructions",
+        "Civil Aviation instructions",
+        "Airline instructions"
+       ],
+       "a": 1,
+       "ex": "ASF works on behalf of the Government of Pakistan, so these are the Government of Pakistan's instructions."
+      },
+      {
+       "q": "How many persons, including the driver, are allowed in a vehicle at the airport?",
+       "opts": [
+        "Two",
+        "Three",
+        "Four",
+        "Five"
+       ],
+       "a": 1,
+       "ex": "Per the ASF Act, three persons including the driver can enter the airport in a vehicle."
+      },
+      {
+       "q": "Officers allowed in arrival pick-up VIP lanes must be of grade...",
+       "opts": [
+        "Grade 17",
+        "Grade 18",
+        "Grade 19",
+        "Grade 20"
+       ],
+       "a": 3,
+       "ex": "Officers of Grade 20 are counted as VIPs, and their vehicles can use the VIP lanes."
+      },
+      {
+       "q": "Why are we asked to show our tickets at departure entries?",
+       "opts": [
+        "Departure is a restricted zone, passengers only",
+        "To identify the right passenger",
+        "Both of the above",
+        "For revenue checking"
+       ],
+       "a": 2,
+       "ex": "The departure area is a restricted zone that only ticketed passengers can enter, and it must be identified whether the person entering is actually a passenger."
+      },
+      {
+       "q": "Why are there long queues at departure counters?",
+       "opts": [
+        "Many flight operations are going on, with many passengers inside",
+        "More passengers are also arriving at the same time",
+        "Both of the above",
+        "Staff shortage"
+       ],
+       "a": 2,
+       "ex": "A number of flight operations are going on and more passengers keep arriving, which causes the rush at departure counters."
+      },
+      {
+       "q": "Why are desi ghee and honey not allowed in checked-in or hand-carry bags?",
+       "opts": [
+        "They are too heavy",
+        "They are liquids and they are flammable",
+        "They are costly items",
+        "They are food items"
+       ],
+       "a": 1,
+       "ex": "Desi ghee and honey are liquids that are flammable, and no flammable liquid is allowed on the plane."
+      }
+     ]
+    },
+    {
+     "title": "Lecture 5 - MCQs Q41-Q50",
+     "date": "Friday, 11 December 2026",
+     "lectures": [
+      [
+       "ASF Act 1975 MCQs - Lecture 5 (Q41-Q50) with Explanations",
+       "9:31",
+       "E4v1-q-CBrc"
+      ]
+     ],
+     "notes": [
+      "No ASF personnel is allowed to be rude to any passenger or visitor.",
+      "ICAO Annex 17 = aviation security; Annex 18 = dangerous goods. The Act was last amended in December 2012.",
+      "Presidential assent: 13 December 1975; Gazette publication: 18 December 1975."
+     ],
+     "mcqs": [
+      {
+       "q": "Why is security personnel behaviour rude at the airport?",
+       "opts": [
+        "No personnel is allowed to be rude to passengers, as per Government of Pakistan instructions",
+        "Rudeness is allowed by the ASF Act",
+        "There is no definition of rude behaviour",
+        "All of the above are correct"
+       ],
+       "a": 0,
+       "ex": "No law permits any ASF personnel to be rude to anyone; the ASF Act does not allow rudeness to any passenger or visitor."
+      },
+      {
+       "q": "Why is the airport entry pass procedure lengthy?",
+       "opts": [
+        "Rush of passengers",
+        "Lack of staff",
+        "A number of steps involved, for security purposes",
+        "Government of Pakistan instructions"
+       ],
+       "a": 2,
+       "ex": "The real reason is that many steps are involved for security purposes - not rush, not lack of staff, and there are no such GOP instructions."
+      },
+      {
+       "q": "Why does airport security staff carry weapons at airport buildings or installations?",
+       "opts": [
+        "For duty security",
+        "For unforeseen situations",
+        "For the security of passengers",
+        "All of these"
+       ],
+       "a": 3,
+       "ex": "ASF has to secure the airport's assets and all the people present there, so weapons are carried for duty security, unforeseen situations and passenger security."
+      },
+      {
+       "q": "Why are body searches carried out even after removal of metallic things, belts and shoes?",
+       "opts": [
+        "To check the passenger again",
+        "To detect non-metallic contraband",
+        "On the DG's orders",
+        "For practice"
+       ],
+       "a": 1,
+       "ex": "Body searches look for non-metallic contraband - items that are not authorised to be carried onto an aircraft."
+      },
+      {
+       "q": "Why is luggage opened manually after proper scanning?",
+       "opts": [
+        "For re-checking",
+        "There is a threat",
+        "Luggage was not cleared by the X-ray scan",
+        "The passenger requested it"
+       ],
+       "a": 2,
+       "ex": "When the X-ray scan could not clear the luggage properly, it is checked manually."
+      },
+      {
+       "q": "Why are passengers refused certain articles at the checkpoint?",
+       "opts": [
+        "To remove dangerous goods",
+        "To collect airport tax",
+        "To reduce baggage weight",
+        "For airline revenue"
+       ],
+       "a": 0,
+       "ex": "Passengers are stopped from carrying certain items in order to remove dangerous goods."
+      },
+      {
+       "q": "Annex 18 of ICAO deals with...",
+       "opts": [
+        "Costly items",
+        "Dangerous goods",
+        "Custom-free goods",
+        "All of the above"
+       ],
+       "a": 1,
+       "ex": "ICAO is the International Civil Aviation Organization. Annex 17 deals with aviation security; Annex 18 deals with the safe transport of dangerous goods by air."
+      },
+      {
+       "q": "Why are duct tape and packing tape not allowed in hand baggage?",
+       "opts": [
+        "It can be used for an unlawful act",
+        "It is a security concern",
+        "It is a precaution for the safety of the passenger and the aircraft",
+        "All of the above"
+       ],
+       "a": 3,
+       "ex": "Duct and packing tape can be used for an unlawful act; as a security concern and a precaution, it is not allowed in hand carry."
+      },
+      {
+       "q": "When was the ASF Act 1975 last amended?",
+       "opts": [
+        "December 2010",
+        "December 2012",
+        "December 2015",
+        "December 2020"
+       ],
+       "a": 1,
+       "ex": "The ASF Act 1975 was last amended in December 2012."
+      },
+      {
+       "q": "When did the ASF Act 1975 receive the assent of the President?",
+       "opts": [
+        "13 December 1975",
+        "18 December 1975",
+        "25 December 1975",
+        "1 January 1976"
+       ],
+       "a": 0,
+       "ex": "The President of Pakistan signed (gave assent to) the Act on 13 December 1975. It was then published in the Official Gazette on 18 December 1975."
+      }
+     ]
+    },
+    {
+     "title": "Lecture 6 - MCQs Q51-Q70",
+     "date": "Saturday, 12 December 2026",
+     "lectures": [
+      [
+       "ASF Act 1975 MCQs - Lecture 6 (Q51-Q70) with Explanations",
+       "14:46",
+       "0HevMBHiz1U"
+      ]
+     ],
+     "notes": [
+      "The ASF Act 1975 has 3 chapters, 2 schedules and 22 sections.",
+      "Section 5(1): the administration of ASF is the responsibility of the DG ASF.",
+      "Section 6 gives the power of search; arrest without warrant is Section 6(1)(g)."
+     ],
+     "mcqs": [
+      {
+       "q": "The ASF Act 1975 was published in the Official Gazette of Pakistan on which date?",
+       "opts": [
+        "13 December 1975",
+        "18 December 1975",
+        "25 December 1975",
+        "1 January 1976"
+       ],
+       "a": 1,
+       "ex": "The President gave assent on 13 December 1975; after that, the Act was published in the Official Gazette of Pakistan on 18 December 1975."
+      },
+      {
+       "q": "How many chapters does the ASF Act 1975 consist of?",
+       "opts": [
+        "Two",
+        "Three",
+        "Four",
+        "Five"
+       ],
+       "a": 1,
+       "ex": "The Act has three chapters: Chapter 1 - Preliminary Provisions; Chapter 2 - Constitution and Administration of ASF; Chapter 3 - Miscellaneous Provisions. It also has two schedules."
+      },
+      {
+       "q": "How many schedules does the ASF Act 1975 consist of?",
+       "opts": [
+        "One",
+        "Two",
+        "Three",
+        "Four"
+       ],
+       "a": 1,
+       "ex": "The ASF Act 1975 has two schedules."
+      },
+      {
+       "q": "The ASF Act 1975 consists of how many sections?",
+       "opts": [
+        "18 sections",
+        "20 sections",
+        "22 sections",
+        "25 sections"
+       ],
+       "a": 2,
+       "ex": "The ASF Act 1975 consists of 22 sections."
+      },
+      {
+       "q": "The First Schedule of the ASF Act 1975 deals with what?",
+       "opts": [
+        "Certificate of appointment",
+        "The form of affirmation",
+        "Rules of the force",
+        "List of airports"
+       ],
+       "a": 1,
+       "ex": "The First Schedule deals with the form of affirmation. The Second Schedule deals with the certificate of appointment as an ASF officer or member."
+      },
+      {
+       "q": "How many sections does Chapter One of the ASF Act consist of?",
+       "opts": [
+        "Two",
+        "Three",
+        "Four",
+        "Five"
+       ],
+       "a": 0,
+       "ex": "Chapter One (Preliminary Provisions) of the ASF Act consists of two sections."
+      },
+      {
+       "q": "Section One of the ASF Act 1975 is further categorised into how many subsections?",
+       "opts": [
+        "Two",
+        "Three",
+        "Four",
+        "Six"
+       ],
+       "a": 2,
+       "ex": "Section One of the ASF Act 1975 has four subsections."
+      },
+      {
+       "q": "According to the ASF Act 1975, it extends to...",
+       "opts": [
+        "All aerodromes and airports, and all other Civil Aviation stations, centres and offices in Pakistan",
+        "Only international airports",
+        "Only Karachi airport",
+        "Only the federal capital"
+       ],
+       "a": 0,
+       "ex": "The Act extends to all aerodromes and airports, and all other Civil Aviation stations, centres and offices in Pakistan."
+      },
+      {
+       "q": "The ASF Act 1975 shall apply to...",
+       "opts": [
+        "Only the officers of the force",
+        "Only the members of the force",
+        "All members and officers of the force, wherever they may be",
+        "Only the Director General"
+       ],
+       "a": 2,
+       "ex": "The Act applies to all members and officers of the Airport Security Force, wherever they may be, and they must act accordingly."
+      },
+      {
+       "q": "According to the ASF Act 1975, what does 'rules' mean?",
+       "opts": [
+        "Rules made under the Act",
+        "Rules of the Civil Aviation Authority",
+        "Rules of the Pakistan Army",
+        "International aviation rules"
+       ],
+       "a": 0,
+       "ex": "'Rules' means the rules made under the ASF Act 1975."
+      },
+      {
+       "q": "According to the ASF Act, the purposes of civil aviation include purposes connected with aviation, EXCEPT...",
+       "opts": [
+        "Passenger aviation",
+        "Cargo aviation",
+        "Defence by air",
+        "Airport operations"
+       ],
+       "a": 2,
+       "ex": "Civil aviation has nothing to do with defence by air; it covers everything else connected with aviation."
+      },
+      {
+       "q": "According to the ASF Act 1975, 'DG' (Director General) means...",
+       "opts": [
+        "Director of Guards",
+        "The commander in charge of the force",
+        "Deputy Governor",
+        "Director General of Civil Aviation"
+       ],
+       "a": 1,
+       "ex": "The person in charge of the force - the commander in charge - is called the DG."
+      },
+      {
+       "q": "According to the ASF Act 1975, 'force' means...",
+       "opts": [
+        "Pakistan Army",
+        "Airport Security Force",
+        "Police Force",
+        "Civil Aviation Force"
+       ],
+       "a": 1,
+       "ex": "In the ASF Act 1975, 'force' means the Airport Security Force."
+      },
+      {
+       "q": "According to the ASF Act 1975, 'airside' means...",
+       "opts": [
+        "The city side of the airport",
+        "The area where aircraft move, whether flying or moving on the ground",
+        "The airport parking area",
+        "The terminal shopping area"
+       ],
+       "a": 1,
+       "ex": "Wherever airplanes or any flying machines move is called airside; entry there is restricted for those not on duty."
+      },
+      {
+       "q": "Chapter II of the ASF Act 1975 deals with...",
+       "opts": [
+        "The power to constitute the force",
+        "The constitution of the force",
+        "The administration of the force",
+        "All of the above"
+       ],
+       "a": 3,
+       "ex": "Chapter II deals with the power to constitute the force, the constitution of the force and the administration of the force."
+      },
+      {
+       "q": "What is the primary purpose of the ASF Act 1975?",
+       "opts": [
+        "To run the airports of Pakistan",
+        "To establish the Airport Security Force",
+        "To collect airport tax",
+        "To train pilots"
+       ],
+       "a": 1,
+       "ex": "Whenever a force is formed, a law is created for it first. The primary purpose of the Act was to establish the ASF and ensure airport security."
+      },
+      {
+       "q": "Under the ASF Act 1975, which authority is authorised to create rules for the operation of ASF?",
+       "opts": [
+        "The Director General ASF",
+        "The Federal Government of Pakistan",
+        "The Civil Aviation Authority",
+        "The Provincial Government"
+       ],
+       "a": 1,
+       "ex": "The Federal Government of Pakistan decides how ASF will operate and makes its rules."
+      },
+      {
+       "q": "Under Section 5(1) of the ASF Act 1975, who is responsible for the administration of ASF?",
+       "opts": [
+        "Director General of the ASF",
+        "Ministry of Defence",
+        "Civil Aviation Authority",
+        "Prime Minister"
+       ],
+       "a": 0,
+       "ex": "Section 5(1) makes the DG ASF responsible for the administration of the force. Under Section 5(2), the functions of ASF are carried out under the supervision of the Federal Government."
+      },
+      {
+       "q": "Under which section of the ASF Act 1975 does an ASF official get the authority to search baggage, cargo or a person's body at the airport?",
+       "opts": [
+        "Section 5",
+        "Section 6",
+        "Section 8",
+        "Section 11"
+       ],
+       "a": 1,
+       "ex": "Section 6 authorises an ASF official to search any person's baggage or body within the vicinity of the airport. The power to arrest without a warrant is given in Section 6(1)(g)."
+      },
+      {
+       "q": "Under Section 7(1) of the ASF Act 1975, who appoints the Directors, Deputy Directors, Assistant Directors and Deputy Assistant Directors of ASF?",
+       "opts": [
+        "The Director General ASF",
+        "The Civil Aviation Authority",
+        "The Federal Government of Pakistan",
+        "The Ministry of Aviation"
+       ],
+       "a": 2,
+       "ex": "Under Section 7(1), the Directors, Deputy Directors, Assistant Directors and Deputy Assistant Directors of ASF are appointed by the Federal Government of Pakistan."
+      }
+     ]
+    },
+    {
+     "title": "Lecture 7 - MCQs Q71-Q80",
+     "date": "Monday, 14 December 2026",
+     "lectures": [
+      [
+       "ASF Act 1975 MCQs - Lecture 7 (Q71-Q80) with Explanations",
+       "14:15",
+       "itD8pwWuD4A"
+      ]
+     ],
+     "notes": [
+      "Obstructing an ASF officer: imprisonment up to one year, and a fine can also be imposed.",
+      "Section 8 = indemnity; Section 9 = delegation of powers by the Federal Government.",
+      "Failing to pay the airport parking fee is NOT an offence under the ASF Act."
+     ],
+     "mcqs": [
+      {
+       "q": "According to the ASF Act 1975, what is the maximum penalty for obstructing an ASF officer in the execution of duty?",
+       "opts": [
+        "Only a fine",
+        "Imprisonment up to three months",
+        "Imprisonment up to one year, and a fine can also be imposed",
+        "Death penalty"
+       ],
+       "a": 2,
+       "ex": "If a person obstructs an ASF official performing duty within ASF premises, the punishment is imprisonment up to one year, and a fine can also be imposed."
+      },
+      {
+       "q": "According to the ASF Act 1975, what is the duty of an ASF official? (Choose the closest answer.)",
+       "opts": [
+        "Protecting aircraft in flight only",
+        "Ensuring the safety of airport staff",
+        "Enforcing airport parking rules",
+        "Monitoring passenger comfort"
+       ],
+       "a": 1,
+       "ex": "This is the closest answer among the options: ASF's duty is the security of every person, every piece of equipment, every aircraft and the boundary inside the airport."
+      },
+      {
+       "q": "The ASF Act 1975 grants ASF officers special powers. What is the special power under Section 8 of the ASF Act 1975?",
+       "opts": [
+        "Indemnity",
+        "Search ticket",
+        "Charge fees for airport services",
+        "Power line schedule"
+       ],
+       "a": 0,
+       "ex": "Section 8 gives indemnity - protection for acts done in good faith. Remember: Section 6 = powers and duties, Section 7 = liability, Section 8 = indemnity, Section 9 = delegation of powers by the Federal Government."
+      },
+      {
+       "q": "According to the ASF Act 1975, what is ASF's responsibility regarding the security of airside areas?",
+       "opts": [
+        "To keep airside areas open for everyone",
+        "To ensure airside areas are secure and free from unauthorised access",
+        "To park aircraft in airside areas",
+        "To sell tickets for airside areas"
+       ],
+       "a": 1,
+       "ex": "The airport and its airside area must be secure from any unauthorised access - this is ASF's duty under the 1975 Act."
+      },
+      {
+       "q": "Who is responsible under the ASF Act for the operational procedures of ASF?",
+       "opts": [
+        "The DG ASF (Director General)",
+        "The Federal Government",
+        "The Civil Aviation Authority",
+        "The Station Commander"
+       ],
+       "a": 0,
+       "ex": "The DG ASF plans and runs the operations. Note: Section 11 deals with rules; Section 12 deals with regulations."
+      },
+      {
+       "q": "Under the ASF Act 1975, which of the following is NOT an offence?",
+       "opts": [
+        "Unauthorised entry into a restricted area",
+        "Disrupting an ASF officer during a search",
+        "Carrying prohibited items onto an aircraft",
+        "Failing to pay the airport parking fee"
+       ],
+       "a": 3,
+       "ex": "Unauthorised entry, disrupting a search and carrying prohibited items are all offences. The parking fee is handled by separate contractors - the ASF Act has no instructions about it."
+      },
+      {
+       "q": "Under the ASF Act, what confinement can be awarded to an ASF officer/member as a departmental punishment for negligence or breach of discipline?",
+       "opts": [
+        "Up to one month",
+        "Up to three months",
+        "Up to six months",
+        "Up to one year"
+       ],
+       "a": 2,
+       "ex": "If an ASF official is negligent in duty or breaks discipline, they can be confined (imprisoned) for up to six months."
+      },
+      {
+       "q": "Which of the following is NOT a duty of the ASF according to its Act?",
+       "opts": [
+        "Conducting surveillance of airport activities",
+        "Interrogating passengers",
+        "Protecting aircraft on the ground",
+        "Assisting airlines with check-in procedures"
+       ],
+       "a": 3,
+       "ex": "Surveillance, interrogation and protecting aircraft on the ground are ASF duties. Assisting airlines with check-in procedures is not ASF's duty."
+      },
+      {
+       "q": "The ASF Act 1975 provides a legal framework for which of the following?",
+       "opts": [
+        "Passenger security screening at the airport",
+        "Civil aviation operations",
+        "Immigration and customs procedures",
+        "Managing airport revenue"
+       ],
+       "a": 0,
+       "ex": "The Act provides the legal framework for passenger security screening. Immigration, customs and airport revenue are not ASF's duties."
+      },
+      {
+       "q": "Under the ASF Act 1975, which of the following are ASF officers authorised to use while performing their duties?",
+       "opts": [
+        "Drones",
+        "Tasers",
+        "Explosives",
+        "Firearms"
+       ],
+       "a": 3,
+       "ex": "ASF officers are authorised to use firearms while performing their duties."
+      }
+     ]
+    },
+    {
+     "title": "Lecture 8 - MCQs Q81-Q90",
+     "date": "Tuesday, 15 December 2026",
+     "lectures": [
+      [
+       "ASF Act 1975 MCQs - Lecture 8 (Q81-Q90) with Explanations",
+       "9:47",
+       "F3E3SuedzoU"
+      ]
+     ],
+     "notes": [
+      "Chapter 2 covers the constitution, maintenance and administration of ASF.",
+      "The Federal Government appoints the DG under Section 4, and defines the numbers and ranks of the force.",
+      "The rule-making power under Section 11 cannot be delegated to the DG."
+     ],
+     "mcqs": [
+      {
+       "q": "Who constitutes, maintains and regulates the Airport Security Force - which chapter of the ASF Act 1975 covers this?",
+       "opts": [
+        "Chapter 1",
+        "Chapter 2",
+        "Chapter 3",
+        "The First Schedule"
+       ],
+       "a": 1,
+       "ex": "Chapter 2 covers how ASF is constituted and set up, its organisational structure, how its functions operate, and its administrative arrangements and hierarchy."
+      },
+      {
+       "q": "According to the ASF Act 1975, who has the power to appoint the Director General of ASF?",
+       "opts": [
+        "The Federal Government, under Section 4",
+        "The DG himself",
+        "The Civil Aviation Authority, under Section 6",
+        "The Prime Minister, under Section 11"
+       ],
+       "a": 0,
+       "ex": "ASF is an institution of the Federal Government, so the Federal Government appoints its head, the DG, under Section 4 of the Act."
+      },
+      {
+       "q": "Under Section 9, the Federal Government may delegate its powers to the Director General - EXCEPT the power given in which section?",
+       "opts": [
+        "Section 4",
+        "Section 6",
+        "Section 11 - the power to make rules",
+        "Section 12"
+       ],
+       "a": 2,
+       "ex": "Delegation of powers is covered by Section 9, but the power to make rules under Section 11 cannot be delegated - rules are made by the Federal Government only."
+      },
+      {
+       "q": "According to Section 6 of the Act, which of the following matches the legal mandate of ASF regarding cargo and mail?",
+       "opts": [
+        "Ensuring security scanning and preventing sabotage or hijacking attempts",
+        "Delivering mail to passengers",
+        "Selling cargo space to airlines",
+        "Checking passenger tickets"
+       ],
+       "a": 0,
+       "ex": "All cargo and mail being transported are scanned by ASF under Section 6(1), to prevent sabotage (an attack using material placed inside) and hijacking."
+      },
+      {
+       "q": "Who is legally responsible under the ASF Act 1975 for defining the numbers and ranks of officers in the force structure?",
+       "opts": [
+        "The Director General ASF",
+        "The Federal Government, under Section 4",
+        "The Civil Aviation Authority",
+        "The airlines"
+       ],
+       "a": 1,
+       "ex": "How many officers and members will serve in the force is defined by the Federal Government; recruitment follows the rules given by the Federal Government (Section 4)."
+      },
+      {
+       "q": "Under Section 7 of the ASF Act, if an officer or member is found guilty of cowardice or desertion, what is the departmental penalty?",
+       "opts": [
+        "A fine only",
+        "Close arrest / confinement for six months - Section 7(3)",
+        "Dismissal only",
+        "Imprisonment for one year"
+       ],
+       "a": 1,
+       "ex": "Cowardice means getting scared on duty or running away. The departmental penalty under Section 7(3) is close arrest or confinement for six months."
+      },
+      {
+       "q": "Under which section can an ASF officer search a person, without a warrant, where there is a threat to aviation safety?",
+       "opts": [
+        "Section 5",
+        "Section 6",
+        "Section 9",
+        "Section 12"
+       ],
+       "a": 1,
+       "ex": "The power to search and arrest without a warrant is in Section 6 (arrest without warrant: Section 6(1)(g)). The search itself is conducted following the Code of Criminal Procedure, 1898."
+      },
+      {
+       "q": "If an ASF officer arrests someone, what must they do with the arrested person immediately?",
+       "opts": [
+        "Release them after a warning",
+        "Hand them over to the officer in charge of the police station, along with a formal report",
+        "Keep them in ASF custody for one week",
+        "Hand them over to the airline"
+       ],
+       "a": 1,
+       "ex": "After arresting a person, the ASF officer hands them over to the officer in charge of the nearest police station, along with a formal report."
+      },
+      {
+       "q": "If an ASF member deserts the force or tries to run away from official security duty, how will ASF catch them?",
+       "opts": [
+        "ASF will catch them alone",
+        "With the help of civil authorities and the local police",
+        "Only through the Pakistan Army",
+        "Through the passengers"
+       ],
+       "a": 1,
+       "ex": "ASF catches a deserter with the help of civil authorities and the local police; the nearest police station helps catch them and bring them back."
+      },
+      {
+       "q": "Which section of the Act provides indemnity to an ASF member? What does indemnity mean?",
+       "opts": [
+        "Section 6",
+        "Section 7",
+        "Section 8",
+        "Section 9"
+       ],
+       "a": 2,
+       "ex": "Indemnity is provided by Section 8. It means: you acted in good faith, with good intentions, and used force only when necessary - so you cannot be punished or tried for that act."
+      }
+     ]
+    },
+    {
+     "title": "Lecture 9 - MCQs Q91-Q100",
+     "date": "Wednesday, 16 December 2026",
+     "lectures": [
+      [
+       "ASF Act 1975 MCQs - Lecture 9 (Q91-Q100) with Explanations",
+       "9:17",
+       "JmjceVDTaGU"
+      ]
+     ],
+     "notes": [
+      "Section 11: the Federal Government makes rules. Section 12: the DG frames regulations, with written approval of the Federal Government.",
+      "'Cargo' = property transported on an aircraft, unaccompanied; 'mail' = postal articles of a postal authority.",
+      "An ASF official sentenced to more than 90 days is automatically dismissed from service."
+     ],
+     "mcqs": [
+      {
+       "q": "Under which section of the ASF Act 1975 does the Federal Government make rules by notification in the Official Gazette?",
+       "opts": [
+        "Section 9",
+        "Section 10",
+        "Section 11",
+        "Section 12"
+       ],
+       "a": 2,
+       "ex": "Under Section 11, the Federal Government makes rules for ASF by notification in the Official Gazette. Section 12 is about regulations framed by the DG."
+      },
+      {
+       "q": "According to Section 12 of the ASF Act 1975, the Director General may frame regulations for the force provided with...",
+       "opts": [
+        "Written approval of the Federal Government",
+        "Approval of the Civil Aviation Authority",
+        "Approval of the airlines",
+        "No approval at all"
+       ],
+       "a": 0,
+       "ex": "The DG frames regulations (for example uniform style, daily drills, shift timings) under Section 12, but only with the written approval of the Federal Government. The DG cannot make rules - rules are the Federal Government's power."
+      },
+      {
+       "q": "What is the legal definition of 'cargo' according to the ASF Act?",
+       "opts": [
+        "Luggage carried by a passenger",
+        "Mail items",
+        "Any property that is being transported on an aircraft (unaccompanied)",
+        "Fuel of the aircraft"
+       ],
+       "a": 2,
+       "ex": "Cargo means property being transported on an aircraft unaccompanied. Luggage the passenger carries is not cargo, and mail is not cargo. It is defined under Section 2 of the Act."
+      },
+      {
+       "q": "If any ASF official is convicted of a crime by a court and sentenced to more than 90 days, what is the administrative outcome?",
+       "opts": [
+        "A fine",
+        "A warning",
+        "They will be automatically dismissed from service",
+        "They will be transferred"
+       ],
+       "a": 2,
+       "ex": "An ASF official sentenced by a court to more than 90 days is automatically dismissed and removed from the job."
+      },
+      {
+       "q": "Who has the authority to designate any area within an airport as a restricted area?",
+       "opts": [
+        "The airline manager",
+        "The Federal Government and the Director General of ASF",
+        "The passengers",
+        "The local police only"
+       ],
+       "a": 1,
+       "ex": "The Federal Government and the DG ASF can designate an area of the airport as a restricted area, where entry is controlled. Section 6 deals with this."
+      },
+      {
+       "q": "What is the definition of the term 'mail' according to the ASF Act 1975?",
+       "opts": [
+        "Email messages",
+        "Postal articles/items being sent by a postal authority",
+        "Cargo parcels",
+        "Letters carried by passengers"
+       ],
+       "a": 1,
+       "ex": "'Mail' means postal items or articles tendered by postal authorities."
+      },
+      {
+       "q": "When can an ASF official use arms and ammunition, and on whose authority?",
+       "opts": [
+        "On the SHO's authority",
+        "The DG ASF authorises them; they act under the procedures laid down by the DG",
+        "On the airline captain's authority",
+        "On the CAA director's authority"
+       ],
+       "a": 1,
+       "ex": "In an emergency at the airport, the DG ASF authorises the use of arms and ammunition, and how they are to be used is defined by the DG."
+      },
+      {
+       "q": "Under the provisions of the Act, which of the following is considered an act of unlawful interference?",
+       "opts": [
+        "A passenger arriving late",
+        "Attempting to introduce a weapon or explosive into an aircraft or facility",
+        "Lost baggage",
+        "Overbooking of a flight"
+       ],
+       "a": 1,
+       "ex": "Bringing a weapon or an explosive into an aircraft or facility is unlawful interference, and ASF is mandated to stop it at all costs."
+      },
+      {
+       "q": "If a civilian bypasses the security gates and reaches the airport apron (where aircraft are parked) without an official security pass, under which section are ASF officers empowered to stop and arrest them?",
+       "opts": [
+        "Section 6(1)(g) - arrest without warrant",
+        "Section 9",
+        "Section 11",
+        "Section 12"
+       ],
+       "a": 0,
+       "ex": "The power to search and arrest without a warrant is given in Section 6 - arrest without a warrant is Section 6(1)(g) of the ASF Act 1975."
+      }
+     ]
+    },
+    {
+     "title": "100 MCQs - Full Video (Q1-Q100)",
+     "date": "Thursday, 17 December 2026",
+     "lectures": [
+      [
+       "ASF Act 1975 - Complete 100 MCQs with Explanations (Full Video)",
+       "1:34:39",
+       "pHuQXA54tag"
+      ]
+     ],
+     "notes": [
+      "This is the full compilation of Lectures 1-9 - all 100 MCQs in one video.",
+      "Watch it on Thursday 17 December as a complete revision of the ASF Act.",
+      "After this video: full revision on Friday 18 and Saturday 19 December, then Mock Test 2 on Sunday 20 December."
+     ],
+     "handout": false
+    }
+   ]
+  }
+ ],
+ "QUESTIONS": {
+  "english": [
+   {
+    "q": "Choose the synonym of 'Rapid'.",
+    "opts": [
+     "Slow",
+     "Fast",
+     "Weak",
+     "Late"
+    ],
+    "a": 1,
+    "ex": "Rapid means fast — its synonym is 'Fast'."
+   },
+   {
+    "q": "Choose the antonym of 'Ancient'.",
+    "opts": [
+     "Old",
+     "Modern",
+     "Antique",
+     "Past"
+    ],
+    "a": 1,
+    "ex": "The opposite of Ancient is Modern."
+   },
+   {
+    "q": "She ___ to school every day.",
+    "opts": [
+     "go",
+     "goes",
+     "going",
+     "gone"
+    ],
+    "a": 1,
+    "ex": "With 'She' (third person singular) the verb takes 's' — goes."
+   },
+   {
+    "q": "What is the past tense of 'Write'?",
+    "opts": [
+     "Written",
+     "Wrote",
+     "Writing",
+     "Writes"
+    ],
+    "a": 1,
+    "ex": "Write - Wrote (past) - Written (past participle)."
+   },
+   {
+    "q": "He is good ___ Mathematics.",
+    "opts": [
+     "in",
+     "on",
+     "at",
+     "for"
+    ],
+    "a": 2,
+    "ex": "'Good at' is a fixed pair — 'at' is used for skill in something."
+   },
+   {
+    "q": "What is the plural of 'Child'?",
+    "opts": [
+     "Childs",
+     "Childes",
+     "Children",
+     "Childrens"
+    ],
+    "a": 2,
+    "ex": "The irregular plural of Child is 'Children'."
+   },
+   {
+    "q": "He ___ in Lahore since 2019.",
+    "opts": [
+     "lives",
+     "lived",
+     "has been living",
+     "live"
+    ],
+    "a": 2,
+    "ex": "With 'since + time' the Present Perfect Continuous is used — has been living."
+   },
+   {
+    "q": "Choose the passive voice of: 'She writes a letter.'",
+    "opts": [
+     "A letter is written by her.",
+     "A letter was written by her.",
+     "A letter writes by her.",
+     "A letter is being write by her."
+    ],
+    "a": 0,
+    "ex": "Present Indefinite passive: is/am/are + V3 — 'A letter is written by her.'"
+   },
+   {
+    "q": "Choose the synonym of 'Begin'.",
+    "opts": [
+     "End",
+     "Start",
+     "Stop",
+     "Close"
+    ],
+    "a": 1,
+    "ex": "Begin means to start — synonym 'Start'."
+   },
+   {
+    "q": "Choose the correctly spelt word.",
+    "opts": [
+     "Neccessary",
+     "Necesary",
+     "Necessary",
+     "Necessery"
+    ],
+    "a": 2,
+    "ex": "The correct spelling is N-e-c-e-s-s-a-r-y — 'Necessary'."
+   }
+  ],
+  "maths": [
+   {
+    "q": "What is 25% of 200?",
+    "opts": [
+     "25",
+     "40",
+     "50",
+     "75"
+    ],
+    "a": 2,
+    "ex": "200 x 25/100 = 50."
+   },
+   {
+    "q": "Find the average of 10, 20, 30 and 40.",
+    "opts": [
+     "20",
+     "22",
+     "25",
+     "30"
+    ],
+    "a": 2,
+    "ex": "Sum = 100, count = 4, average = 100 / 4 = 25."
+   },
+   {
+    "q": "If x + 7 = 15, then x = ?",
+    "opts": [
+     "6",
+     "7",
+     "8",
+     "9"
+    ],
+    "a": 2,
+    "ex": "x = 15 - 7 = 8."
+   },
+   {
+    "q": "A total of Rs. 40 is divided in the ratio 3:5. The smaller share is:",
+    "opts": [
+     "Rs. 10",
+     "Rs. 15",
+     "Rs. 20",
+     "Rs. 25"
+    ],
+    "a": 1,
+    "ex": "Sum of ratio = 8. Smaller share = 40 x 3/8 = 15."
+   },
+   {
+    "q": "Simple interest on Rs. 1000 at 10% per year for 2 years is:",
+    "opts": [
+     "Rs. 100",
+     "Rs. 150",
+     "Rs. 200",
+     "Rs. 210"
+    ],
+    "a": 2,
+    "ex": "SI = (1000 x 10 x 2) / 100 = Rs. 200."
+   },
+   {
+    "q": "Find the next number: 2, 6, 12, 20, ___",
+    "opts": [
+     "24",
+     "28",
+     "30",
+     "32"
+    ],
+    "a": 2,
+    "ex": "The differences are 4, 6, 8 — the next difference is 10, so the next number is 20 + 10 = 30."
+   },
+   {
+    "q": "What is 15% of 300?",
+    "opts": [
+     "30",
+     "35",
+     "40",
+     "45"
+    ],
+    "a": 3,
+    "ex": "300 x 15/100 = 45."
+   },
+   {
+    "q": "What is the square of 15?",
+    "opts": [
+     "205",
+     "215",
+     "225",
+     "250"
+    ],
+    "a": 2,
+    "ex": "15 x 15 = 225."
+   },
+   {
+    "q": "A shopkeeper buys an item for Rs. 800 and sells it for Rs. 1000. His profit % is:",
+    "opts": [
+     "20%",
+     "25%",
+     "30%",
+     "200%"
+    ],
+    "a": 1,
+    "ex": "Profit = 200. Profit % = 200/800 x 100 = 25%."
+   },
+   {
+    "q": "3/4 expressed as a percentage is:",
+    "opts": [
+     "34%",
+     "60%",
+     "70%",
+     "75%"
+    ],
+    "a": 3,
+    "ex": "3/4 x 100 = 75%."
+   }
+  ],
+  "gk": [
+   {
+    "q": "Pakistan came into being on:",
+    "opts": [
+     "14 August 1947",
+     "23 March 1940",
+     "14 August 1948",
+     "3 June 1947"
+    ],
+    "a": 0,
+    "ex": "Pakistan became independent on 14 August 1947."
+   },
+   {
+    "q": "Who was the first Governor General of Pakistan?",
+    "opts": [
+     "Liaquat Ali Khan",
+     "Muhammad Ali Jinnah",
+     "Khawaja Nazimuddin",
+     "Iskander Mirza"
+    ],
+    "a": 1,
+    "ex": "Quaid-e-Azam Muhammad Ali Jinnah was the first Governor General; Liaquat Ali Khan was the first Prime Minister."
+   },
+   {
+    "q": "The Pakistan Resolution was passed in:",
+    "opts": [
+     "1930",
+     "1935",
+     "1940",
+     "1946"
+    ],
+    "a": 2,
+    "ex": "The Pakistan Resolution was passed in Lahore on 23 March 1940."
+   },
+   {
+    "q": "Which is the largest province of Pakistan by area?",
+    "opts": [
+     "Punjab",
+     "Sindh",
+     "Khyber Pakhtunkhwa",
+     "Balochistan"
+    ],
+    "a": 3,
+    "ex": "Balochistan is the largest province by area."
+   },
+   {
+    "q": "What is the national language of Pakistan?",
+    "opts": [
+     "Punjabi",
+     "Urdu",
+     "English",
+     "Sindhi"
+    ],
+    "a": 1,
+    "ex": "Urdu is the national language of Pakistan."
+   },
+   {
+    "q": "The first constitution of Pakistan was enforced in:",
+    "opts": [
+     "1949",
+     "1956",
+     "1962",
+     "1973"
+    ],
+    "a": 1,
+    "ex": "The first constitution was enforced on 23 March 1956."
+   },
+   {
+    "q": "What is the capital of Turkey?",
+    "opts": [
+     "Istanbul",
+     "Ankara",
+     "Izmir",
+     "Antalya"
+    ],
+    "a": 1,
+    "ex": "The capital of Turkey is Ankara."
+   },
+   {
+    "q": "Which is the longest river of Pakistan?",
+    "opts": [
+     "Jhelum",
+     "Chenab",
+     "Indus",
+     "Ravi"
+    ],
+    "a": 2,
+    "ex": "The Indus is the longest river of Pakistan."
+   },
+   {
+    "q": "What is the national game of Pakistan?",
+    "opts": [
+     "Cricket",
+     "Football",
+     "Hockey",
+     "Squash"
+    ],
+    "a": 2,
+    "ex": "Hockey is the national game of Pakistan."
+   },
+   {
+    "q": "The headquarters of the United Nations is located in:",
+    "opts": [
+     "Geneva",
+     "London",
+     "New York",
+     "Paris"
+    ],
+    "a": 2,
+    "ex": "The UNO headquarters is in New York, USA."
+   }
+  ],
+  "islamiat": [
+   {
+    "q": "Which Surah was revealed first?",
+    "opts": [
+     "Al-Fatiha",
+     "Al-Alaq",
+     "Al-Mulk",
+     "Yaseen"
+    ],
+    "a": 1,
+    "ex": "The first revelation consisted of the opening verses of Surah Al-Alaq."
+   },
+   {
+    "q": "How many Surahs are there in the Holy Quran?",
+    "opts": [
+     "110",
+     "114",
+     "116",
+     "120"
+    ],
+    "a": 1,
+    "ex": "The Holy Quran has 114 Surahs."
+   },
+   {
+    "q": "Who was the first Caliph of Islam?",
+    "opts": [
+     "Hazrat Umar (RA)",
+     "Hazrat Abu Bakr (RA)",
+     "Hazrat Usman (RA)",
+     "Hazrat Ali (RA)"
+    ],
+    "a": 1,
+    "ex": "The first Caliph was Hazrat Abu Bakr Siddique (RA)."
+   },
+   {
+    "q": "The Battle of Badr was fought in:",
+    "opts": [
+     "1 Hijri",
+     "2 Hijri",
+     "3 Hijri",
+     "5 Hijri"
+    ],
+    "a": 1,
+    "ex": "Ghazwa-e-Badr took place in 2 Hijri (624 AD)."
+   },
+   {
+    "q": "How many pillars (Arkan) of Islam are there?",
+    "opts": [
+     "4",
+     "5",
+     "6",
+     "7"
+    ],
+    "a": 1,
+    "ex": "Islam has 5 pillars: Kalima, Namaz, Roza, Zakat, Hajj."
+   },
+   {
+    "q": "Which is the longest Surah of the Holy Quran?",
+    "opts": [
+     "Al-Imran",
+     "An-Nisa",
+     "Al-Baqarah",
+     "Al-Maidah"
+    ],
+    "a": 2,
+    "ex": "Surah Al-Baqarah is the longest Surah — 286 verses."
+   },
+   {
+    "q": "Which Prophet (AS) built the Ark?",
+    "opts": [
+     "Hazrat Ibrahim (AS)",
+     "Hazrat Nuh (AS)",
+     "Hazrat Musa (AS)",
+     "Hazrat Yusuf (AS)"
+    ],
+    "a": 1,
+    "ex": "Hazrat Nuh (AS) built the Ark on the command of Allah."
+   },
+   {
+    "q": "What is the rate of Zakat on cash, gold and silver?",
+    "opts": [
+     "2%",
+     "2.5%",
+     "5%",
+     "10%"
+    ],
+    "a": 1,
+    "ex": "The rate of Zakat is 2.5% (one-fortieth part)."
+   },
+   {
+    "q": "Which was the first mosque built in Islam?",
+    "opts": [
+     "Masjid-e-Nabawi",
+     "Masjid-e-Quba",
+     "Masjid-e-Aqsa",
+     "Masjid-e-Haram"
+    ],
+    "a": 1,
+    "ex": "Masjid-e-Quba is the first mosque of Islam, built near Madina."
+   },
+   {
+    "q": "In which city was the Holy Prophet (PBUH) born?",
+    "opts": [
+     "Madina",
+     "Taif",
+     "Makkah",
+     "Jerusalem"
+    ],
+    "a": 2,
+    "ex": "The Holy Prophet (PBUH) was born in Makkah."
+   }
+  ],
+  "asf": [
+   {
+    "q": "ASF stands for?",
+    "opts": [
+     "Airport Security Force",
+     "Airports Security Force",
+     "Aviation Security Force",
+     "Air Safety Force"
+    ],
+    "a": 0,
+    "ex": "A = Airport, S = Security, F = Force. ASF stands for Airport Security Force."
+   },
+   {
+    "q": "ASF was established in 1976 under which Act?",
+    "opts": [
+     "Act No. LXXVII of 1975",
+     "Act No. V of 1881",
+     "Act No. X of 1983",
+     "Act No. XII of 2013"
+    ],
+    "a": 0,
+    "ex": "LXXVII = 77 (L=50, X=10, X=10, V=5, II=2). ASF was established under Act No. LXXVII of 1975."
+   },
+   {
+    "q": "When did the ASF Act 1975 receive the assent of the President?",
+    "opts": [
+     "13 December 1975",
+     "18 December 1975",
+     "25 December 1975",
+     "1 January 1976"
+    ],
+    "a": 0,
+    "ex": "The President of Pakistan signed (gave assent to) the Act on 13 December 1975. It was then published in the Official Gazette on 18 December 1975."
+   },
+   {
+    "q": "The ASF Act 1975 was published in the Official Gazette of Pakistan on which date?",
+    "opts": [
+     "13 December 1975",
+     "18 December 1975",
+     "25 December 1975",
+     "1 January 1976"
+    ],
+    "a": 1,
+    "ex": "The President gave assent on 13 December 1975; after that, the Act was published in the Official Gazette of Pakistan on 18 December 1975."
+   },
+   {
+    "q": "The ASF Act 1975 consists of how many sections?",
+    "opts": [
+     "18 sections",
+     "20 sections",
+     "22 sections",
+     "25 sections"
+    ],
+    "a": 2,
+    "ex": "The ASF Act 1975 consists of 22 sections."
+   },
+   {
+    "q": "How many chapters does the ASF Act 1975 consist of?",
+    "opts": [
+     "Two",
+     "Three",
+     "Four",
+     "Five"
+    ],
+    "a": 1,
+    "ex": "The Act has three chapters: Chapter 1 - Preliminary Provisions; Chapter 2 - Constitution and Administration of ASF; Chapter 3 - Miscellaneous Provisions. It also has two schedules."
+   },
+   {
+    "q": "Under Section 5(1) of the ASF Act 1975, who is responsible for the administration of ASF?",
+    "opts": [
+     "Director General of the ASF",
+     "Ministry of Defence",
+     "Civil Aviation Authority",
+     "Prime Minister"
+    ],
+    "a": 0,
+    "ex": "Section 5(1) makes the DG ASF responsible for the administration of the force. Under Section 5(2), the functions of ASF are carried out under the supervision of the Federal Government."
+   },
+   {
+    "q": "Under which section of the ASF Act 1975 does an ASF official get the authority to search baggage, cargo or a person's body at the airport?",
+    "opts": [
+     "Section 5",
+     "Section 6",
+     "Section 8",
+     "Section 11"
+    ],
+    "a": 1,
+    "ex": "Section 6 authorises an ASF official to search any person's baggage or body within the vicinity of the airport. The power to arrest without a warrant is given in Section 6(1)(g)."
+   },
+   {
+    "q": "The ASF Act 1975 grants ASF officers special powers. What is the special power under Section 8 of the ASF Act 1975?",
+    "opts": [
+     "Indemnity",
+     "Search ticket",
+     "Charge fees for airport services",
+     "Power line schedule"
+    ],
+    "a": 0,
+    "ex": "Section 8 gives indemnity - protection for acts done in good faith. Remember: Section 6 = powers and duties, Section 7 = liability, Section 8 = indemnity, Section 9 = delegation of powers by the Federal Government."
+   },
+   {
+    "q": "According to Section 12 of the ASF Act 1975, the Director General may frame regulations for the force provided with...",
+    "opts": [
+     "Written approval of the Federal Government",
+     "Approval of the Civil Aviation Authority",
+     "Approval of the airlines",
+     "No approval at all"
+    ],
+    "a": 0,
+    "ex": "The DG frames regulations (for example uniform style, daily drills, shift timings) under Section 12, but only with the written approval of the Federal Government. The DG cannot make rules - rules are the Federal Government's power."
+   }
+  ]
+ },
+ "MCQ_RU": {
+  "asf": [
+   [
+    "ASF ka full form <b>Airport Security Force</b> hai — airport ki hifazat karne wali force.",
+    "Qanoon 1975 mein bana, lekin ASF ne kaam <b>1976</b> mein shuru kiya — is liye establishment 1976 hai.",
+    "<b>LXXVII</b> Roman number hai, matlab 77 — ASF Act No. 77 of 1975 ke tehet bani.",
+    "Shuru mein ASF Civil Aviation ke <b>10th Directorate</b> ke under kaam karti thi.",
+    "ASF ka headquarters <b>Karachi</b> mein hai — B-280, Old Area.",
+    "Motto ka matlab: usool par <b>sakht (Firm)</b> aur logon se <b>narmi se pesh aana (Courteous)</b>.",
+    "ASF ka daira-e-ikhtiyar <b>poora Pakistan</b> hai — har airport is ke under aata hai.",
+    "Airport, airport buildings aur jahaaz — zameen par ho ya hawa mein — sab ASF ki <b>special jurisdiction</b> hai.",
+    "ASF <b>Federal Government</b> ka idara hai — na provincial, na military, na autonomous.",
+    "<b>Maj Gen Shoaib Bin Akram</b> current DG hain — 13 September 2025 ko command sambhali."
+   ],
+   [
+    "<b>Group Captain Muhammad Yahya Khan</b> ASF ke sab se pehle DG the.",
+    "DG ASF ki muddat (term) <b>teen saal</b> hoti hai.",
+    "Schools, medical centres ya housing — ye ASF ka kaam nahi; ASF sirf <b>airport security</b> karti hai, is liye koi subsidiary nahi.",
+    "ASF ki kul taadad taqreeban <b>14,560 personnel</b> hai (round figure).",
+    "ASF ke ikhtiyarat sirf <b>airport ki hudood</b> ke andar hain — gate se bahar ye ikhtiyar khatam ho jate hain.",
+    "<b>1983</b> tak Civil Aviation ke under rahi, phir Ministry of Defence ke saath attach ho gayi.",
+    "<b>2013</b> mein ASF Ministry of Aviation ke under aayi.",
+    "1976 mein ASF ne sirf <b>2,870 personnel</b> se shuruaat ki thi.",
+    "Shuru mein ASF ko sirf <b>7 bare airports</b> ki security mili thi.",
+    "Ab ASF ko kul <b>42 airports</b> ki security ki zimmedari hai."
+   ],
+   [
+    "Airport, aircraft aur passenger security, law &amp; order aur VIP security — ye sab ASF ke <b>qanooni functions</b> hain.",
+    "Pakistan mein <b>25 operational airports</b> hain — jin se flights chalti hain.",
+    "25 mein se <b>12 international</b> airports hain.",
+    "25 mein se <b>13 domestic</b> (andaroon-e-mulk) airports hain.",
+    "<b>AVSEC</b> ka matlab hai Aviation Security — hawai security ka nizam.",
+    "Aviation security teen cheezon par hai: <b>human, technical aur system</b> security.",
+    "Shak ki bina par ASF <b>baghair warrant</b> talashi aur giraftari kar sakti hai.",
+    "ASF ko SHO jaisi powers <b>Police Act 1881</b> aur <b>CrPC (Act No. 5)</b> se milti hain.",
+    "Aerodrome, terminal building aur runway — <b>teeno jagah</b> ASF ki duty hai.",
+    "Jinnah International Airport Karachi par hamla <b>8 June 2014</b> ko hua tha."
+   ],
+   [
+    "<b>Brig (Retd) Salman Khaliq Qureshi</b> current Deputy Director ASF hain.",
+    "Jacobabad Airport par hamla <b>25 April 1987</b> ko hua.",
+    "12 March 1988 ko <b>PIA ke Airbus A300</b> par hamla hua tha.",
+    "Ek hi waqt mein <b>kai flights</b> aati jati hain, is liye entry par lambi queues lagti hain.",
+    "Visitors ko rokna <b>Government of Pakistan</b> ki instructions par hota hai — ASF GOP ki taraf se kaam karti hai.",
+    "Gaari mein <b>driver samait sirf teen afrad</b> airport ke andar ja sakte hain.",
+    "VIP lane sirf <b>Grade 20</b> ya us se upar ke officers ke liye hai.",
+    "Departure <b>restricted zone</b> hai — sirf asal passenger andar ja sakta hai, is liye ticket check hota hai.",
+    "Kai flight operations aur musafiron ki aamad ki wajah se departure counters par <b>rush</b> hota hai.",
+    "Desi ghee aur shehed <b>liquid hain aur aag pakad sakte hain</b> — is liye jahaaz mein le jana mana hai."
+   ],
+   [
+    "Kisi bhi ASF ahalkar ko passenger ya visitor se <b>badtameezi ki ijazat nahi</b> — qanoon is ki ijazat nahi deta.",
+    "Entry pass ka procedure lamba is liye hai ke <b>security ke kai steps</b> hote hain.",
+    "Duty security, ghair mutawaqqa surat-e-haal aur passengers ki hifazat — <b>teeno</b> ke liye asleha rakha jata hai.",
+    "Metal cheezein nikalne ke baad bhi talashi is liye hoti hai ke <b>non-metallic mamnooa cheezein</b> pakri ja saken.",
+    "Jab <b>X-ray scan</b> se samaan clear na ho to usay haath se khol kar check kiya jata hai.",
+    "Kuch cheezein is liye roki jati hain taake <b>dangerous goods</b> jahaaz tak na pahunchen.",
+    "ICAO <b>Annex 17 = aviation security</b>, <b>Annex 18 = dangerous goods</b> ki safe transport.",
+    "Duct tape ghair qanooni kaam mein istemal ho sakti hai — <b>security</b> ki wajah se hand baggage mein mana hai.",
+    "ASF Act 1975 mein aakhri tarmeem <b>December 2012</b> mein hui.",
+    "President ne Act par <b>13 December 1975</b> ko dastakhat (assent) kiye."
+   ],
+   [
+    "Assent 13 December ko mili, <b>Gazette</b> mein Act <b>18 December 1975</b> ko publish hua.",
+    "Act ke <b>teen chapters</b> hain: Preliminary, Constitution &amp; Administration, aur Miscellaneous.",
+    "ASF Act ke saath <b>do schedules</b> hain.",
+    "Poore Act mein kul <b>22 sections</b> hain.",
+    "<b>First Schedule</b> mein affirmation (halaf) ka form hai; Second Schedule mein appointment certificate hai.",
+    "Chapter One (Preliminary) mein sirf <b>do sections</b> hain.",
+    "Section One ko mazeed <b>chaar subsections</b> mein taqseem kiya gaya hai.",
+    "Act ka itlaq Pakistan ke <b>tamam aerodromes, airports</b> aur Civil Aviation stations par hota hai.",
+    "Act har ASF <b>member aur officer</b> par lagu hota hai, wo jahan bhi ho.",
+    "Act mein 'rules' se murad wohi rules hain jo <b>isi Act ke tehet</b> banaye gaye hon.",
+    "Civil aviation mein passenger aur cargo sab aata hai — lekin <b>'defence by air'</b> is mein shamil nahi.",
+    "<b>DG</b> se murad force ka commander in charge hai — poori force ka sarbarah.",
+    "Act mein jab 'force' likha ho to us se murad <b>Airport Security Force</b> hai.",
+    "<b>Airside</b> wo ilaqa hai jahan jahaaz harkat karte hain — wahan baghair duty koi nahi ja sakta.",
+    "Chapter II force ke qaim karne, us ki <b>constitution</b> aur <b>administration</b> — teeno se mutaliq hai.",
+    "Act ka bunyadi maqsad <b>ASF ko qaim karna</b> aur airport security ko qanooni bunyad dena tha.",
+    "ASF ke operation ke rules banane ka ikhtiyar <b>Federal Government</b> ke paas hai.",
+    "<b>Section 5(1)</b> ke tehet ASF ki administration ki zimmedari DG ASF par hai.",
+    "<b>Section 6</b> talashi ka ikhtiyar deta hai; baghair warrant giraftari Section 6(1)(g) mein hai.",
+    "Directors aur Deputy Directors ki taqarruri <b>Section 7(1)</b> ke tehet Federal Government karti hai."
+   ],
+   [
+    "ASF officer ko duty se rokne ki saza <b>ek saal tak qaid</b> hai, jurmana bhi ho sakta hai.",
+    "ASF ki duty airport ke andar har shakhs, har cheez aur boundary ki hifazat hai — <b>airport staff ki safety</b> wala option sab se qareeb hai.",
+    "<b>Section 8 indemnity</b> hai — nek niyyati se kiye gaye kaam par legal protection. Yaad rakho: 6 = powers, 8 = indemnity, 9 = delegation.",
+    "<b>Airside</b> ko secure rakhna aur ghair-mutaliq logon ko rokna ASF ki zimmedari hai.",
+    "Operations ki planning aur chalana <b>DG ASF</b> ki zimmedari hai.",
+    "Parking fee na dena ASF Act ke tehet <b>jurm nahi</b> — ye contractors ka maamla hai.",
+    "Ghaflat ya discipline ki khilaf warzi par ASF member ko <b>6 maah tak confinement</b> ho sakti hai.",
+    "Airlines ke <b>check-in</b> mein madad karna ASF ki duty nahi hai.",
+    "Act <b>passenger security screening</b> ka qanooni framework deta hai — immigration, customs aur revenue ASF ka kaam nahi.",
+    "Duty ke dauran ASF officers ko <b>firearms</b> (asleha) istemal karne ki ijazat hai."
+   ],
+   [
+    "<b>Chapter 2</b> ASF ke qaim hone, us ki saakht aur administration ko cover karta hai.",
+    "DG ki taqarruri <b>Section 4</b> ke tehet Federal Government karti hai.",
+    "Section 9 se powers delegate ho sakte hain — lekin <b>Section 11</b> ka rule-making power delegate nahi ho sakta.",
+    "<b>Section 6(1)</b> ke tehet cargo aur mail ki scanning hoti hai taake sabotage ya hijacking na ho.",
+    "Force mein kitne officers/members honge aur un ke ranks — ye <b>Section 4</b> ke tehet Federal Government tay karti hai.",
+    "Duty se darna ya bhagna (cowardice/desertion) par <b>Section 7(3)</b> mein 6 maah close arrest ki saza hai.",
+    "Baghair warrant talashi aur giraftari ka ikhtiyar <b>Section 6</b> mein hai — giraftari Section 6(1)(g).",
+    "Giraftari ke baad shakhs ko foran qareebi <b>police station ke in-charge</b> ke hawale karna hota hai, report ke saath.",
+    "Bhagora member ko pakadne mein <b>civil authorities aur local police</b> ASF ki madad karte hain.",
+    "<b>Indemnity Section 8</b> mein hai — nek niyyati se, zarurat par istemal ki gayi taqat par saza nahi hoti."
+   ],
+   [
+    "<b>Section 11</b> ke tehet Federal Government Gazette notification se rules banati hai.",
+    "DG <b>Section 12</b> mein regulations bana sakta hai — lekin Federal Government ki <b>written approval</b> lazmi hai.",
+    "<b>Cargo</b> wo property hai jo jahaaz par baghair saathi (unaccompanied) bheji jaye — passenger ka luggage cargo nahi.",
+    "Court se <b>90 din se zyada</b> saza milne par ASF official khud-ba-khud naukri se dismiss ho jata hai.",
+    "Kisi ilaqe ko <b>restricted area</b> qarar dene ka ikhtiyar Federal Government aur DG ASF ke paas hai.",
+    "<b>Mail</b> se murad postal authority ke zariye bheji gayi dak (postal articles) hai.",
+    "Emergency mein asleha istemal ki ijazat <b>DG ASF</b> deta hai aur tareeqa bhi wohi tay karta hai.",
+    "Jahaaz ya facility mein hathiyar ya dhamaka khez cheez le jane ki koshish <b>unlawful interference</b> hai.",
+    "Apron tak baghair pass pahunchnay walay ko <b>Section 6(1)(g)</b> ke tehet baghair warrant giraftar kiya ja sakta hai."
+   ]
+  ]
+ },
+ "NOTE_RU": {
+  "english": [
+   [
+    "Har lafz sentence mein apne kaam ke hisaab se kisi ek part of speech mein aata hai — kul <b>8</b> hain.",
+    "Noun naam batata hai, Pronoun noun ki jagah aata hai, Verb kaam ya haalat batata hai.",
+    "Test mein zyada tar sawal kisi lafz ka <b>part of speech pehchanna</b> hota hai."
+   ],
+   [
+    "Tense pehchanna ho to <b>helping verb</b> aur main verb ki form dekho.",
+    "Present Indefinite rozmarra ke kaamon ke liye hota hai — 'He goes to school.'",
+    "<b>Yesterday = Past, tomorrow = Future</b>, always/usually = Present Indefinite — ye signal words yaad rakho."
+   ],
+   [
+    "Pehle past papers ke repeated words seekho — <b>Rapid = Fast, Ancient = Old</b>.",
+    "Antonym ke liye pehle lafz ka matlab samjho, phir us ka <b>ulta</b> chuno.",
+    "Roz <b>10 naye words</b> ki list banao aur unhein revise karo."
+   ],
+   [
+    "Waqt ke liye: <b>at</b> (ghanta), <b>on</b> (din/tareekh), <b>in</b> (mahina/saal).",
+    "'Good at', 'afraid of', 'interested in' — ye <b>fixed pairs</b> hain, yaad kar lo.",
+    "Jagah ke liye: bare ilaqe ke liye 'in', exact point ke liye 'at'."
+   ],
+   [
+    "Passive mein object subject ban jata hai aur <b>'be + V3'</b> lagta hai.",
+    "Present Indefinite: is/am/are + V3; Past Indefinite: was/were + V3.",
+    "'By + doer' aakhir mein aata hai, aksar chor bhi diya jata hai."
+   ],
+   [
+    "Reported speech mein tense <b>ek step peeche</b> chala jata hai — present, past ban jata hai.",
+    "'Said to' ki jagah 'told' aata hai aur 'that' connector banta hai.",
+    "Correction wale sawal mein sab se pehle <b>subject-verb agreement</b> check karo."
+   ]
+  ],
+  "maths": [
+   [
+    "Percentage ka matlab hai 'har 100 mein se' — <b>x% = x/100</b>.",
+    "Kisi number ka percentage nikalna ho to number x percentage / 100 karo.",
+    "<b>25% = 1/4, 50% = 1/2, 75% = 3/4</b> — ye fractions yaad karne se waqt bachta hai."
+   ],
+   [
+    "Ratio do quantities ka muqabla hai — hamesha <b>simplest form</b> mein likho.",
+    "Total ko ratio mein baantna ho to pehle ratio parts jama karo, phir har hissa nikalo.",
+    "Misal: ratio 3:5 aur total 40 ho to chhota hissa = 40 x 3/8 = <b>15</b>."
+   ],
+   [
+    "<b>Average = tamam numbers ka sum / kul taadad.</b>",
+    "Average aur count maloom hon to sum = average x count.",
+    "Naya number shamil ho to pehle total sum update karo, phir naya average nikalo."
+   ],
+   [
+    "<b>Profit = Selling Price - Cost Price</b>; Loss = Cost Price - Selling Price.",
+    "Profit percentage hamesha <b>Cost Price</b> par nikala jata hai.",
+    "Discount hamesha <b>Marked Price</b> par milta hai, Cost Price par nahi."
+   ],
+   [
+    "<b>SI = (Principal x Rate x Time) / 100</b> — sawal se teeno values pehchano.",
+    "Equation mein term dusri taraf jaye to us ka <b>sign badal</b> jata hai.",
+    "x + 7 = 15 to x = 8 — jawab hamesha wapas rakh kar check karo."
+   ],
+   [
+    "Series mein pehle <b>difference</b> dekho, phir multiply/divide pattern.",
+    "2, 6, 12, 20 — differences 4, 6, 8 hain, agla difference 10, agla number <b>30</b>.",
+    "Fraction ko percentage banana ho to 100 se multiply karo — <b>3/4 = 75%</b>."
+   ]
+  ],
+  "gk": [
+   [
+    "<b>Qarardad-e-Pakistan</b> 23 March 1940 ko Lahore mein A.K. Fazlul Haq ne pesh ki.",
+    "Pakistan <b>14 August 1947</b> ko wajood mein aaya.",
+    "Quaid-e-Azam Pakistan ke <b>pehle Governor General</b> the."
+   ],
+   [
+    "<b>Balochistan</b> area ke hisaab se sab se bara sooba hai.",
+    "Darya-e-Sindh (Indus) Pakistan ka <b>sab se lamba darya</b> hai.",
+    "<b>K2</b> duniya ki dusri buland tareen choti hai — Karakoram range mein hai."
+   ],
+   [
+    "Pakistan ka pehla aain <b>1956</b> mein bana.",
+    "Maujooda aain <b>1973 ka Aain</b> hai.",
+    "Pakistan parliamentary republic hai — Sadr head of state, Wazir-e-Azam head of government."
+   ],
+   [
+    "UNO ka headquarters <b>New York, USA</b> mein hai.",
+    "Turkey ka darul-hukoomat <b>Ankara</b> hai, Istanbul nahi.",
+    "SAARC ka headquarters <b>Kathmandu, Nepal</b> mein hai."
+   ],
+   [
+    "Pani ka formula <b>H2O</b> hai; hawa mein sab se zyada gas nitrogen (78%) hai.",
+    "Insani jism mein <b>206 haddiyan</b> hoti hain.",
+    "Roshni ki raftar 3 x 10^8 m/s hai — kainat ki tez tareen raftar."
+   ],
+   [
+    "<b>Hockey</b> Pakistan ka qaumi khel hai.",
+    "<b>Nishan-e-Haider</b> Pakistan ka sab se bara foji aizaz hai.",
+    "Current affairs ke liye roz headlines aur joinasf.gov.pk dekho."
+   ]
+  ],
+  "islamiat": [
+   [
+    "Quran mein <b>114 Surahs aur 30 Paras</b> hain.",
+    "Pehli wahi Surah Al-Alaq ki ibtedai ayaat par mushtamil thi.",
+    "Surah Al-Baqarah sab se lambi Surah hai — <b>286 ayaat</b>."
+   ],
+   [
+    "Nabi (PBUH) ki wiladat Makkah mein <b>Aam-ul-Feel (571 AD)</b> mein hui.",
+    "Hijrat-e-Madina <b>622 AD</b> mein hui — Hijri calendar yahin se shuru hota hai.",
+    "Pehli wahi Ghar-e-Hira mein aayi — us waqt umar <b>40 saal</b> thi."
+   ],
+   [
+    "Islam ke <b>5 arkan</b>: Kalima, Namaz, Roza, Zakat, Hajj.",
+    "Zakat nisab se zyada maal par <b>2.5%</b> wajib hai.",
+    "Hajj zindagi mein ek dafa farz hai — sirf un par jo istita'at rakhte hon."
+   ],
+   [
+    "<b>Ghazwa-e-Badr</b> 2 Hijri mein hua — Musalman 313, dushman taqreeban 1,000.",
+    "Pehle Khalifa <b>Hazrat Abu Bakr Siddique (RA)</b> the.",
+    "Fatah-e-Makkah <b>8 Hijri</b> mein hui."
+   ],
+   [
+    "Hazrat Nuh (AS) ne Allah ke hukm par <b>Kashti</b> banayi.",
+    "Hazrat Ibrahim (AS) ko <b>'Khalilullah'</b> kaha jata hai.",
+    "Taurat Musa (AS) ko, Zabur Dawood (AS) ko, Injeel Isa (AS) ko mili."
+   ],
+   [
+    "<b>Hazrat Jibrael (AS)</b> wahi lane par mamur hain.",
+    "Hazrat Mikael (AS) ka talluq barish aur rizq se hai.",
+    "Char bari aasmani kitabein: Taurat, Zabur, Injeel aur Quran — <b>Quran aakhri aur mehfooz kitab</b> hai."
+   ]
+  ]
+ },
+ "ANNOUNCEMENTS": [
+  {
+   "when": "Batch start",
+   "title": "ASF preparation batch starts 7 December 2026",
+   "text": "From 7 December: one video lecture every day, a handout and a quiz with every lecture, and a subject mock test every Sunday."
+  },
+  {
+   "when": "In this batch",
+   "title": "What you will get in this LMS",
+   "text": "All 5 subjects — English, Mathematics, General Knowledge, Islamiat and ASF Act — with topic-wise handouts, a quiz for every lecture, weekly subject quizzes and full mock tests on the real test pattern."
+  }
+ ],
+ "ASF_PLAN": [
+  [
+   "Mon 7 Dec",
+   "Lecture 1 — MCQs Q1-Q10",
+   "Video + handout + quiz"
+  ],
+  [
+   "Tue 8 Dec",
+   "Lecture 2 — MCQs Q11-Q20",
+   "Video + handout + quiz"
+  ],
+  [
+   "Wed 9 Dec",
+   "Lecture 3 — MCQs Q21-Q30",
+   "Video + handout + quiz"
+  ],
+  [
+   "Thu 10 Dec",
+   "Lecture 4 — MCQs Q31-Q40",
+   "Video + handout + quiz"
+  ],
+  [
+   "Fri 11 Dec",
+   "Lecture 5 — MCQs Q41-Q50",
+   "Video + handout + quiz"
+  ],
+  [
+   "Sat 12 Dec",
+   "Lecture 6 — MCQs Q51-Q70",
+   "Video + handout + quiz"
+  ],
+  [
+   "Sun 13 Dec",
+   "Mock Test 1 — Lectures 1-6 (Q1-Q70)",
+   "70 MCQs · 70 marks"
+  ],
+  [
+   "Mon 14 Dec",
+   "Lecture 7 — MCQs Q71-Q80",
+   "Video + handout + quiz"
+  ],
+  [
+   "Tue 15 Dec",
+   "Lecture 8 — MCQs Q81-Q90",
+   "Video + handout + quiz"
+  ],
+  [
+   "Wed 16 Dec",
+   "Lecture 9 — MCQs Q91-Q100",
+   "Video + handout + quiz"
+  ],
+  [
+   "Thu 17 Dec",
+   "100 MCQs — Full Video (Q1-Q100)",
+   "Full revision video"
+  ],
+  [
+   "Fri 18 Dec",
+   "Full Revision — ASF Act",
+   "Revise all handouts"
+  ],
+  [
+   "Sat 19 Dec",
+   "Full Revision — ASF Act",
+   "Revise all handouts"
+  ],
+  [
+   "Sun 20 Dec",
+   "Mock Test 2 — Full ASF Act (Q1-Q100)",
+   "99 MCQs · 99 marks"
+  ]
+ ],
+ "SCHEDULE": [
+  {
+   "week": "Week 3",
+   "dates": "21 – 27 Dec 2026",
+   "subjectId": "english"
+  },
+  {
+   "week": "Week 4",
+   "dates": "28 Dec 2026 – 3 Jan 2027",
+   "subjectId": "maths"
+  },
+  {
+   "week": "Week 5",
+   "dates": "4 – 10 Jan 2027",
+   "subjectId": "gk"
+  },
+  {
+   "week": "Week 6",
+   "dates": "11 – 17 Jan 2027",
+   "subjectId": "islamiat"
+  }
+ ],
+ "WEEK_DAYS": [
+  [
+   "Mon",
+   "21 Dec"
+  ],
+  [
+   "Tue",
+   "22 Dec"
+  ],
+  [
+   "Wed",
+   "23 Dec"
+  ],
+  [
+   "Thu",
+   "24 Dec"
+  ],
+  [
+   "Fri",
+   "25 Dec"
+  ],
+  [
+   "Sat",
+   "26 Dec"
+  ]
+ ],
+ "WEEK2_DAYS": [
+  [
+   "Mon",
+   "28 Dec"
+  ],
+  [
+   "Tue",
+   "29 Dec"
+  ],
+  [
+   "Wed",
+   "30 Dec"
+  ],
+  [
+   "Thu",
+   "31 Dec"
+  ],
+  [
+   "Fri",
+   "1 Jan"
+  ],
+  [
+   "Sat",
+   "2 Jan"
+  ]
+ ],
+ "WEEK3_DAYS": [
+  [
+   "Mon",
+   "4 Jan"
+  ],
+  [
+   "Tue",
+   "5 Jan"
+  ],
+  [
+   "Wed",
+   "6 Jan"
+  ],
+  [
+   "Thu",
+   "7 Jan"
+  ],
+  [
+   "Fri",
+   "8 Jan"
+  ],
+  [
+   "Sat",
+   "9 Jan"
+  ]
+ ],
+ "WEEK4_DAYS": [
+  [
+   "Mon",
+   "11 Jan"
+  ],
+  [
+   "Tue",
+   "12 Jan"
+  ],
+  [
+   "Wed",
+   "13 Jan"
+  ],
+  [
+   "Thu",
+   "14 Jan"
+  ],
+  [
+   "Fri",
+   "15 Jan"
+  ],
+  [
+   "Sat",
+   "16 Jan"
+  ]
+ ],
+ "WEEK5_DAYS": [
+  [
+   "Mon",
+   "4 Jan"
+  ],
+  [
+   "Tue",
+   "5 Jan"
+  ],
+  [
+   "Wed",
+   "6 Jan"
+  ],
+  [
+   "Thu",
+   "7 Jan"
+  ],
+  [
+   "Fri",
+   "8 Jan"
+  ],
+  [
+   "Sat",
+   "9 Jan"
+  ]
+ ],
+ "WEEK_SUNDAYS": [
+  "Sun 27 Dec",
+  "Sun 3 Jan",
+  "Sun 10 Jan",
+  "Sun 17 Jan"
+ ],
+ "SOCIALS": [
+  {
+   "label": "WhatsApp Channel",
+   "url": "https://whatsapp.com/channel/0029Vb9YnAnI7Be6HjimDx3p"
+  },
+  {
+   "label": "Facebook",
+   "url": "https://www.facebook.com/rozgarpakistanupdate"
+  },
+  {
+   "label": "Instagram",
+   "url": "https://www.instagram.com/rozgarpakistanupdate"
+  },
+  {
+   "label": "TikTok",
+   "url": "https://www.tiktok.com/@rozgarpakistanupdate"
+  }
+ ]
+}
