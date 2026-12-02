@@ -105,7 +105,42 @@
     if (+topicIdx <= 0) return true;
     return !!progress[subjectId + "-" + (+topicIdx)] || !!progress[subjectId + "-" + (+topicIdx - 1)];
   }
-  var LOCK_MSG = "Upar wale topics pehle complete karo";
+  var LOCK_MSG = "Pehle upar wale lectures dekhein";
+  // Lock message with numbering (and the previous lecture's date when the
+  // subject has one, e.g. ASF Act: "…pehle Lecture 1 (Mon 7 Dec) complete karo").
+  function lockText(s, i) {
+    var prev = s.topics && s.topics[i - 1];
+    var prevName = (s.id === "asf" ? "Lecture " + i : "Topic " + i);
+    var dateBit = prev && prev.topic_date ? " (" + shortDate(prev.topic_date) + ")" : "";
+    return LOCK_MSG + " — pehle " + prevName + dateBit + " complete karo";
+  }
+  // A subject's handouts stay locked while none of its lectures has a video
+  // (English / GK / Maths / Islamiat have no video URL yet). ASF Act has
+  // videos, so its handouts stay open.
+  function subjectHasVideo(s) {
+    if (!s || !s.topics) return false;
+    return s.topics.some(function (t) {
+      return (t.lectures || []).some(function (l) { return !!l.youtube_id; });
+    });
+  }
+  var HANDOUT_LOCK_MSG = "Lectures upload hone ke baad handouts khulenge";
+
+  // Password policy (mirrors the backend — new passwords only, existing
+  // accounts are never changed): 8+ characters, one capital letter, one
+  // number, one special character (for example @).
+  function passwordIssues(pw) {
+    var issues = [];
+    if (!pw || pw.length < 8) issues.push("at least 8 characters");
+    if (!/[A-Z]/.test(pw || "")) issues.push("one capital letter (A-Z)");
+    if (!/[0-9]/.test(pw || "")) issues.push("one number (0-9)");
+    if (!/[^A-Za-z0-9]/.test(pw || "")) issues.push("one special character (for example @)");
+    return issues;
+  }
+  function passwordError(pw) {
+    var issues = passwordIssues(pw);
+    if (!issues.length) return null;
+    return "Password must have " + issues.join(", ") + ".";
+  }
 
   function courseName(id) {
     var c = courses.filter(function (x) { return x.id === id; })[0];
@@ -179,7 +214,8 @@
     var pw2 = $("regPassword2").value;
     if (!name || !username || !pw) { showError($("registerError"), "Name, username and password are required."); return; }
     if (/\s/.test(username)) { showError($("registerError"), "Username cannot contain spaces — choose another username."); return; }
-    if (pw.length < 6) { showError($("registerError"), "Password must be at least 6 characters."); return; }
+    var pwErr = passwordError(pw);
+    if (pwErr) { showError($("registerError"), pwErr); return; }
     if (pw !== pw2) { showError($("registerError"), "Passwords do not match."); return; }
     if (!API) { showError($("registerError"), "Backend is not set up yet — set the API URL in js/config.js (see README)."); return; }
     showError($("registerError"), null);
@@ -294,7 +330,7 @@
   }
 
   /* ---------------- navigation ---------------- */
-  var TITLES = { dashboard: "Dashboard", subjects: "My Courses", course: "ASF Preparation", subject: "Course", schedule: "Lecture Schedule", assignments: "Assignments & Tasks", handouts: "Handouts / Downloads", mock: "Full Mock Test", results: "My Results", leaderboard: "Leaderboard", fee: "Account Book — Fee & Admission", help: "Instructions", admin: "Admin Panel", quiz: "Quiz" };
+  var TITLES = { dashboard: "Dashboard", subjects: "My Courses", course: "ASF Preparation", subject: "Course", schedule: "Lecture Schedule", assignments: "Assignments & Tasks", handouts: "Handouts / Downloads", mock: "Full Mock Test", results: "My Results", leaderboard: "Leaderboard", fee: "Account Book — Fee & Admission", help: "Instructions", contact: "Contact Admin", admin: "Admin Panel", quiz: "Quiz" };
 
   $("sideNav").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-nav]");
@@ -354,6 +390,7 @@
       leaderboard: renderLeaderboard,
       fee: renderFee,
       help: renderHelp,
+      contact: renderContact,
       admin: renderAdmin,
     }[view];
     $("pageTitle").textContent = TITLES[view] || "Dashboard";
@@ -399,13 +436,36 @@
     }).join("") + "</div>";
     html += '<div class="section-title" style="margin-top:1.4rem;"><h3>Announcements</h3></div>';
     html += '<div class="card announce">' + announcements.map(function (a) {
-      return '<div class="item"><span class="when">' + esc(a.tag || "") + "</span><b>" + esc(a.title) + "</b><p>" + esc(a.text) + "</p></div>";
+      return '<div class="item"><span class="when">' + esc(a.tag || "") + "</span><b>" + esc(a.title) + "</b>" + announcementBody(a) + "</div>";
     }).join("") + "</div>";
     $("content").innerHTML = html;
     bindBackBar();
     document.querySelectorAll("[data-open-course]").forEach(function (b) {
       b.addEventListener("click", function () { showView("course", b.getAttribute("data-open-course")); });
     });
+  }
+
+  // The "What you will get in this LMS" announcement lists the five
+  // subjects — render them as a numbered list (in subject order), then the
+  // rest of the text as a normal paragraph. Other announcements stay as-is.
+  function announcementBody(a) {
+    var text = a.text || "";
+    var m = text.match(/^All 5 subjects\s*[—-]\s*(.+?)\s*[—-]\s*(.+)$/);
+    if (!m) return "<p>" + esc(text) + "</p>";
+    var names = m[1].split(/,\s*|\s+and\s+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    var byName = {};
+    SUBJECT_ORDER.forEach(function (id) {
+      var s = getSubject(id);
+      if (s) byName[s.name.toLowerCase()] = s.name;
+    });
+    var ordered = SUBJECT_ORDER.map(function (id) {
+      var s = getSubject(id);
+      return s ? s.name : null;
+    }).filter(function (n) { return n && names.some(function (x) { return x.toLowerCase() === n.toLowerCase(); }); });
+    if (!ordered.length) ordered = names;
+    return '<ol class="steps-num" style="margin:0.5rem 0 0.4rem;">' + ordered.map(function (n) {
+      return "<li>" + esc(n) + "</li>";
+    }).join("") + "</ol><p>" + esc(m[2]) + "</p>";
   }
 
   /* ==================== MY COURSES ==================== */
@@ -472,7 +532,12 @@
     var handouts = s.topic_count || 0;
     var quizzes = (s.mcq_count && s.id === "asf") ? s.topic_count : lecs;
     var num = (idx == null ? "" : ("0" + (idx + 1)).slice(-2));
-    return '<button class="card subject-card' + (s.id === "asf" ? " featured" : "") + '" data-subject="' + s.id + '">' +
+    // Top visual: ASF Act uses the real ASF photo; other subjects use a
+    // clean designed tile (gradient + big icon) — never a stretched photo.
+    var visual = s.id === "asf"
+      ? '<span class="sc-img"><img src="assets/asf.jpg" alt="ASF personnel on duty" /></span>'
+      : '<span class="sc-tile" style="background:linear-gradient(135deg, ' + s.color + ", " + s.soft + ');"><span class="sc-tile-ic">' + (ICONS[s.icon] || ICONS.book) + "</span></span>";
+    return '<button class="card subject-card' + (s.id === "asf" ? " featured" : "") + '" data-subject="' + s.id + '">' + visual +
       '<span class="sc-top"><span class="ic" style="background:' + s.soft + "; color:" + s.color + ';">' + (ICONS[s.icon] || ICONS.book) + "</span>" +
       (num ? '<span class="ord-num">' + num + "</span>" : "") +
       (isNext ? '<span class="chip gold">Continue here</span>' : (p === 100 ? '<span class="chip">Complete ✓</span>' : '<span class="chip">' + s.topic_count + " topics</span>")) + "</span>" +
@@ -491,6 +556,15 @@
     });
   }
 
+  // Subject overview banner: real ASF photo for ASF Act, a clean designed
+  // gradient tile (big icon + name) for the other subjects.
+  function subjectBanner(s) {
+    if (s.id === "asf") {
+      return '<div class="subject-banner"><img src="assets/asf.jpg" alt="ASF personnel on duty at an airport" /></div>';
+    }
+    return '<div class="subject-banner"><div class="sc-tile" style="background:linear-gradient(120deg, ' + s.color + ", " + s.soft + ');"><span class="sc-tile-ic">' + (ICONS[s.icon] || ICONS.book) + '</span><span><b>' + s.name + "</b><span>" + s.short + "</span></span></div></div>";
+  }
+
   /* ==================== SUBJECT DETAIL ==================== */
   function renderSubject(id) {
     var content = $("content");
@@ -503,6 +577,7 @@
       var p = subjectProgress(s);
       var lecCount = s.topics.reduce(function (n, t) { return n + t.lectures.length; }, 0);
       var html = '<button class="back-link" id="backCourses">&larr; Back</button>';
+      html += subjectBanner(s);
       html += '<div class="subject-head"><span class="ic" style="background:' + s.soft + "; color:" + s.color + ';">' + (ICONS[s.icon] || ICONS.book) + "</span><div style='flex:1; min-width:230px;'><h3>" + s.name + "</h3><p>" + s.description + "</p></div></div>";
       html += '<div style="display:flex; justify-content:space-between; font-size:0.85rem; font-weight:700; margin-bottom:0.35rem;"><span>Course Progress</span><span>' + p + '% complete</span></div><div class="progress" style="margin-bottom:1.2rem;"><i style="width:' + p + '%"></i></div>';
       html += '<div class="course-tabs" role="tablist">' +
@@ -522,22 +597,26 @@
       html += "</div>";
 
       // Handouts tab — one handout per topic, in the same order as the lectures.
-      html += '<div id="tab-handouts" class="' + (subjectTab === "handouts" ? "" : "hidden") + '"><div class="card">' + s.topics.map(function (t, i) {
-        var unlocked = isTopicUnlocked(s.id, i);
-        return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Handout ' + (i + 1) + " — " + esc(t.title) + "</b><span>" + s.name + (t.mcq_count > 0 ? " · " + t.mcq_count + " questions — question, answer & detail" : " · Topic notes · " + t.notes.length + " key points") + (t.topic_date ? " · " + esc(t.topic_date) : "") + (unlocked ? "" : " · &#128274; " + LOCK_MSG) + '</span></div>' + (unlocked ? '<button class="btn small ghost" data-handout="' + i + '">View handout</button>' : '<button class="btn small" disabled>Locked</button>') + "</div>";
+      // Handouts of a subject with no uploaded lecture video stay locked
+      // until the lectures are uploaded; otherwise the sequential topic lock applies.
+      var hasVideo = subjectHasVideo(s);
+      html += '<div id="tab-handouts" class="' + (subjectTab === "handouts" ? "" : "hidden") + '">' + (hasVideo ? "" : '<div class="card" style="padding:0.9rem 1.1rem; margin-bottom:0.9rem; background:var(--amber-soft); border-color:var(--amber);"><b>&#128274; Handouts locked</b><p style="margin:0.3rem 0 0; color:var(--ink-2); font-size:0.92rem;">' + HANDOUT_LOCK_MSG + ' — is subject ki videos upload hote hi handouts khul jayenge.</p></div>') + '<div class="card">' + s.topics.map(function (t, i) {
+        var unlocked = hasVideo && isTopicUnlocked(s.id, i);
+        return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Handout ' + (i + 1) + " — " + esc(t.title) + "</b><span>" + s.name + (t.mcq_count > 0 ? " · " + t.mcq_count + " questions — question, answer & detail" : " · Topic notes · " + t.notes.length + " key points") + (t.topic_date ? " · " + esc(t.topic_date) : "") + (unlocked ? "" : " · &#128274; " + (!hasVideo ? HANDOUT_LOCK_MSG : lockText(s, i))) + '</span></div>' + (unlocked ? '<button class="btn small ghost" data-handout="' + i + '">View handout</button>' : '<button class="btn small" disabled>Locked</button>') + "</div>";
       }).join("") + (s.id === "asf" ? completeHandoutRow() : "") + '</div><p style="color:var(--muted); font-size:0.88rem;">Handouts open as a proper PDF-style document with the Rozgar Pakistan Update logo — view it here or download the PDF. Handouts follow the lectures: as new lectures are added, their handouts appear here in the same order.' + (s.id === "asf" ? " The Complete Handout at the end has all 9 ASF Act lectures (Q1–Q99) in one document." : "") + "</p></div>";
 
       // Quizzes tab
-      html += '<div id="tab-quizzes" class="' + (subjectTab === "quizzes" ? "" : "hidden") + '"><div class="card" style="padding:1.1rem 1.25rem; margin-bottom:1rem;"><b>One quiz for every lecture — one attempt only</b><p style="margin:0.3rem 0 0; color:var(--muted); font-size:0.92rem;">Watch a lecture, then attempt its own quiz — Day 1 lecture, Day 1 quiz. Each lecture quiz can be attempted <b>only once</b>: when you finish it, it is locked as Attempted and cannot be started again. Select an answer and press Done to lock it; the correct answer is shown only in the result. Questions open one by one in order — if you skip a question, tap its number below the question (or use Previous) to go back to it and answer it before you finish. You cannot jump ahead to a question you have not reached yet. Topics open one by one: complete a topic to unlock the next one.</p></div>' +
+      html += '<div id="tab-quizzes" class="' + (subjectTab === "quizzes" ? "" : "hidden") + '"><div class="card" style="padding:1.1rem 1.25rem; margin-bottom:1rem;"><b>One quiz for every lecture. One attempt only.</b></div>' +
         (s.id === "asf" ? asfQuizRows(s) : s.topics.map(function (t, ti) {
           var unlocked = isTopicUnlocked(s.id, ti);
           return t.lectures.map(function (l, li) {
             var n = s.topics.slice(0, ti).reduce(function (a, x) { return a + x.lectures.length; }, 0) + li + 1;
             var att = attempts["lec:" + s.id + ":" + ti + ":" + li];
-            return '<div class="card quiz-row"><div style="flex:1; min-width:200px;"><b>Lecture ' + n + " Quiz — " + esc(t.title) + "</b><span>Lecture: " + esc(l.title) + " · 5 MCQs · 5 marks" + (unlocked ? "" : " · &#128274; " + LOCK_MSG) + "</span></div>" + (att ? '<span class="chip">Attempted ✓ · Score ' + att.score + "/" + att.total + '</span><button class="btn small" disabled>Attempted</button>' : (unlocked ? '<button class="btn small" data-lecquiz="' + ti + ":" + li + '">Start Quiz</button>' : '<button class="btn small" disabled>Locked</button>')) + "</div>";
+            return '<div class="card quiz-row"><div style="flex:1; min-width:200px;"><b>Lecture ' + n + " Quiz — " + esc(t.title) + "</b><span>Lecture: " + esc(l.title) + " · 5 MCQs · 5 marks" + (unlocked ? "" : " · &#128274; " + lockText(s, ti)) + "</span></div>" + (att ? '<span class="chip">Attempted ✓ · Score ' + att.score + "/" + att.total + '</span><button class="btn small" disabled>Attempted</button>' : (unlocked ? '<button class="btn small" data-lecquiz="' + ti + ":" + li + '" data-qfrom="quizzes">Start Quiz</button>' : '<button class="btn small" disabled>Locked</button>')) + "</div>";
           }).join("");
         }).join("")) +
-        '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>' + s.name + ' — Weekly Quiz</b><span>All topics of this subject · 10 MCQs · 10 marks</span></div><button class="btn small gold" data-weekly="1">Start Weekly Quiz</button></div></div>';
+        '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>' + s.name + ' — Weekly Quiz</b><span>All topics of this subject · 10 MCQs · 10 marks</span></div><button class="btn small gold" data-weekly="1">Start Weekly Quiz</button></div>' +
+        '<div id="customQuizRows"></div><div id="subjectMockRows"></div></div>';
 
       // Lectures tab
       html += '<div id="tab-lectures" class="' + (subjectTab === "lectures" ? "" : "hidden") + '">';
@@ -549,15 +628,16 @@
           '<button class="topic-head" data-toggle="' + i + '"><span class="topic-num">' + (done ? "✓" : (unlocked ? (i + 1) : "🔒")) + "</span><b>Topic " + (i + 1) + ": " + esc(t.title) + '</b><span class="chip">' + t.lectures.length + ' lectures</span>' + (unlocked ? "" : '<span class="chip red">Locked</span>') + '<span class="chev">▾</span></button>' +
           '<div class="topic-body">';
         if (!unlocked) {
-          html += '<p class="lock-note">&#128274; ' + LOCK_MSG + ' — pehle Topic ' + i + ' complete karo, phir ye topic khulega.</p>';
+          html += '<p class="lock-note">&#128274; ' + lockText(s, i) + ' — phir ye topic khulega.</p>';
         } else {
         if (t.topic_date) html += '<p class="topic-date">Scheduled: ' + esc(t.topic_date) + "</p>";
         t.lectures.forEach(function (lec, li) {
           if (lec.youtube_id) {
             html += '<div class="yt-box"><div class="yt-frame"><iframe src="https://www.youtube-nocookie.com/embed/' + lec.youtube_id + '" title="' + esc(lec.title) + '" loading="lazy" allow="accelerometer; autoplay; encrypted-media; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>' +
-              '<div class="yt-meta"><b style="font-size:0.95rem;">Lecture ' + (li + 1) + ": " + esc(lec.title) + '</b><span>Duration ' + lec.duration + '</span><a class="btn small gold" href="https://www.youtube.com/watch?v=' + lec.youtube_id + '" target="_blank" rel="noopener">Watch on YouTube</a><span>Video by Educate Pakistan with Muhammad Nasir</span></div></div>';
+              '<div class="yt-meta"><b style="font-size:0.95rem;">Lecture ' + (li + 1) + ": " + esc(lec.title) + '</b><span>Duration ' + lec.duration + '</span><a class="btn small gold" href="https://www.youtube.com/watch?v=' + lec.youtube_id + '" target="_blank" rel="noopener">Watch on YouTube</a><span>Video by Educate Pakistan with Muhammad Nasir</span><button class="btn small ghost" data-lecquiz="' + i + ":" + li + '" data-qfrom="lectures">Quiz</button></div></div>';
           } else {
-            html += '<div class="lecture" data-lecture="' + esc(lec.title) + '"><button class="thumb" data-lecture="' + esc(lec.title) + '" aria-label="Video lecture: ' + esc(lec.title) + '"><img src="assets/asf.jpg" alt="" /><span class="play"><span>&#9654;</span></span></button><div><b>Lecture ' + (li + 1) + ": " + esc(lec.title) + "</b><span>Video lecture · " + lec.duration + "</span></div></div>";
+            html += '<div class="lecture" data-lecture="' + esc(lec.title) + '"><button class="thumb" aria-label="Video lecture: ' + esc(lec.title) + '"><img src="assets/asf.jpg" alt="" /><span class="play"><span>&#9654;</span></span></button><div><b>Lecture ' + (li + 1) + ": " + esc(lec.title) + "</b><span>Video lecture · " + lec.duration + "</span></div>" +
+              '<button class="btn small ghost" data-lecquiz="' + i + ":" + li + '" data-qfrom="lectures">Quiz</button></div>';
           }
         });
         html += '<div class="notes"><h5>Topic Notes — key points</h5><ul>' + t.notes.map(function (n) { return "<li>" + esc(n.text_en) + "</li>"; }).join("") + "</ul></div>";
@@ -575,15 +655,18 @@
         hb.addEventListener("click", function () { openHandout(s, parseInt(hb.getAttribute("data-handout"), 10)); });
       });
       content.querySelectorAll("[data-lecquiz]").forEach(function (qb) {
-        qb.addEventListener("click", function () {
+        qb.addEventListener("click", function (e) {
+          // The button sits inside the lecture row (which opens the video) —
+          // stop the click from opening the video as well.
+          e.stopPropagation();
           var p = qb.getAttribute("data-lecquiz").split(":");
-          startLectureQuiz(s.id, parseInt(p[0], 10), parseInt(p[1], 10));
+          startLectureQuiz(s.id, parseInt(p[0], 10), parseInt(p[1], 10), qb.getAttribute("data-qfrom") || "quizzes");
         });
       });
       var wkBtn = content.querySelector("[data-weekly]");
       if (wkBtn) wkBtn.addEventListener("click", function () { startQuiz(s.id); });
       content.querySelectorAll("[data-asfquiz]").forEach(function (qb) {
-        qb.addEventListener("click", function () { startAsfLectureQuiz(parseInt(qb.getAttribute("data-asfquiz"), 10)); });
+        qb.addEventListener("click", function () { startAsfLectureQuiz(parseInt(qb.getAttribute("data-asfquiz"), 10), qb.getAttribute("data-qfrom") || "quizzes"); });
       });
       content.querySelectorAll("[data-asfmock]").forEach(function (mb) {
         mb.addEventListener("click", function () { startAsfMock(parseInt(mb.getAttribute("data-asfmock"), 10)); });
@@ -615,6 +698,7 @@
         });
       });
       bindCompleteHandout();
+      loadSubjectExtras(s);
       var first = content.querySelector(".topic");
       if (first) first.classList.add("open");
     }).catch(function (err) {
@@ -637,7 +721,12 @@
   // the LMS (embedded player). Lectures with no video URL yet show a clear
   // message instead of the old "Unlisted on YouTube" dialog.
   function openVideo(title, youtubeId) {
-    $("modalLectureTitle").textContent = title;
+    // The title element lives in .modal-body, NOT inside .player: the old
+    // markup had it inside .player, and player.innerHTML below destroyed it
+    // on the first open — so every later lecture click threw a TypeError
+    // and the modal never opened (Lecture 2/3 "flash blue and disappear").
+    var titleEl = $("modalLectureTitle");
+    if (titleEl) titleEl.textContent = title;
     var player = document.querySelector("#videoModal .player");
     var watchLink = $("modalWatchLink");
     var note = $("modalLectureText");
@@ -687,8 +776,8 @@
         (unlocked ? '<span class="btn gold">▶ Watch Lecture</span>' : '<span class="chip red">&#128274; Locked</span>') +
         "</button>" +
         '<div class="lec-actions">' +
-        (unlocked ? '<button class="btn small ghost" data-handout="' + i + '">Handout</button>' : '<span class="lock-note">&#128274; ' + LOCK_MSG + '</span>') +
-        (unlocked && t.mcq_count > 0 ? (attempts["asflec:" + i] ? '<span class="chip">Quiz attempted ✓ · ' + attempts["asflec:" + i].score + "/" + attempts["asflec:" + i].total + '</span>' : '<button class="btn small ghost" data-asfquiz="' + i + '">Lecture Quiz</button>') : "") +
+        (unlocked ? '<button class="btn small ghost" data-handout="' + i + '">Handout</button>' : '<span class="lock-note">&#128274; ' + lockText(s, i) + '</span>') +
+        (unlocked && t.mcq_count > 0 ? (attempts["asflec:" + i] ? '<span class="chip">Quiz attempted ✓ · ' + attempts["asflec:" + i].score + "/" + attempts["asflec:" + i].total + '</span>' : '<button class="btn small ghost" data-asfquiz="' + i + '" data-qfrom="lectures">Lecture Quiz</button>') : "") +
         (unlocked ? (done ? '<button class="btn small ghost" data-undone="' + i + '">Remove complete mark</button>' : '<button class="btn small" data-done="' + i + '">Mark topic complete</button>') : "") +
         "</div></div>";
     });
@@ -708,8 +797,8 @@
       if (!t.mcq_count) return;
       var att = attempts["asflec:" + ti];
       var unlocked = isTopicUnlocked(s.id, ti);
-      html += '<div class="card quiz-row"><div style="flex:1; min-width:200px;"><b>Lecture ' + (ti + 1) + " Quiz — " + esc(t.title) + "</b><span>From this lecture's video · " + t.mcq_count + " MCQs · " + t.mcq_count + " marks" + (t.topic_date ? " · " + esc(t.topic_date) : "") + (unlocked ? "" : " · &#128274; " + LOCK_MSG) + "</span></div>" +
-        (att ? '<span class="chip">Attempted ✓ · Score ' + att.score + "/" + att.total + '</span><button class="btn small" disabled>Attempted</button>' : (unlocked ? '<button class="btn small" data-asfquiz="' + ti + '">Start Quiz</button>' : '<button class="btn small" disabled>Locked</button>')) + "</div>";
+      html += '<div class="card quiz-row"><div style="flex:1; min-width:200px;"><b>Lecture ' + (ti + 1) + " Quiz — " + esc(t.title) + "</b><span>From this lecture's video · " + t.mcq_count + " MCQs · " + t.mcq_count + " marks" + (t.topic_date ? " · " + esc(t.topic_date) : "") + (unlocked ? "" : " · &#128274; " + lockText(s, ti)) + "</span></div>" +
+        (att ? '<span class="chip">Attempted ✓ · Score ' + att.score + "/" + att.total + '</span><button class="btn small" disabled>Attempted</button>' : (unlocked ? '<button class="btn small" data-asfquiz="' + ti + '" data-qfrom="quizzes">Start Quiz</button>' : '<button class="btn small" disabled>Locked</button>')) + "</div>";
     });
     html += '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>ASF Act — Mock Test 1</b><span>Sunday 13 Dec 2026 · Lectures 1–6 · Q1–Q70 · 70 MCQs · 70 marks</span></div><button class="btn small gold" data-asfmock="1">Start Mock Test 1</button></div>';
     html += '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>ASF Act — Mock Test 2</b><span>Sunday 20 Dec 2026 · Full ASF Act · Q1–Q100 · 99 MCQs · 99 marks</span></div><button class="btn small gold" data-asfmock="2">Start Mock Test 2</button></div>';
@@ -721,6 +810,63 @@
   function bindCompleteHandout() {
     var b = $("completeHandoutBtn");
     if (b) b.addEventListener("click", function () { openCompleteHandout(); });
+  }
+
+  // Where a quiz returns to: the tab it was started from — a quiz opened
+  // from the Video Lectures tab returns to the lectures tab; one opened
+  // from the Quizzes list returns to the quizzes list.
+  function quizReturnFor(subjectId, fromTab) {
+    var tab = fromTab === "lectures" ? "lectures" : "quizzes";
+    return { view: "subject", arg: subjectId, tab: tab, label: tab === "lectures" ? "Back to Lectures" : "Back to Quizzes" };
+  }
+
+  // Per-subject mock tests visible to this student (cached; refresh after a
+  // mock is submitted so the attempts count is current).
+  var subjectMocksCache = null;
+  function ensureSubjectMocks(refresh) {
+    if (subjectMocksCache && !refresh) return Promise.resolve(subjectMocksCache);
+    return apiOrNull("/api/subject-mocks").then(function (list) {
+      subjectMocksCache = list || [];
+      return subjectMocksCache;
+    });
+  }
+
+  // Admin-created quizzes + per-subject mock tests, shown inside the
+  // subject's Quizzes tab (loaded after the tab renders).
+  function loadSubjectExtras(s) {
+    var cqBox = $("customQuizRows"), smBox = $("subjectMockRows");
+    if (!cqBox && !smBox) return;
+    if (cqBox) {
+      apiOrNull("/api/quizzes/custom-list?subject=" + s.id).then(function (list) {
+        if (!$("customQuizRows")) return;
+        var rows = (list || []).map(function (q) {
+          var att = q.attempted;
+          return '<div class="card quiz-row" style="border-color:var(--green-700);"><div style="flex:1; min-width:200px;"><b>' + esc(q.title) + '</b><span>Admin quiz · ' + q.question_count + ' MCQs · ' + q.question_count + ' marks</span></div>' + (att ? '<span class="chip">Attempted ✓ · Score ' + att.score + "/" + att.total + '</span><button class="btn small" disabled>Attempted</button>' : '<button class="btn small" data-customquiz="' + q.id + '">Start Quiz</button>') + "</div>";
+        }).join("");
+        $("customQuizRows").innerHTML = rows;
+        $("customQuizRows").querySelectorAll("[data-customquiz]").forEach(function (b) {
+          b.addEventListener("click", function () { startCustomQuiz(s.id, b.getAttribute("data-customquiz")); });
+        });
+      });
+    }
+    if (smBox) {
+      ensureSubjectMocks().then(function (list) {
+        if (!$("subjectMockRows")) return;
+        var mine = (list || []).filter(function (m) { return m.subject_id === s.id; });
+        var rows = mine.map(function (m) {
+          var state = m.attempts_used >= m.max_attempts
+            ? '<span class="chip">Attempted ✓ · ' + m.attempts_used + "/" + m.max_attempts + ' attempts used</span><button class="btn small" disabled>Done</button>'
+            : (!m.is_open
+              ? '<span class="chip">Opens ' + fmtDate(m.open_date) + '</span><button class="btn small" disabled>Closed</button>'
+              : '<button class="btn small gold" data-submock="' + m.id + '">Start Mock Test</button>');
+          return '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>' + esc(m.title) + '</b><span>Subject mock test · ' + m.question_count + ' MCQs · Attempts allowed: ' + m.max_attempts + (m.open_date ? " · Opens " + fmtDate(m.open_date) : "") + "</span></div>" + state + "</div>";
+        }).join("");
+        $("subjectMockRows").innerHTML = rows ? '<div class="section-title" style="margin-top:1rem;"><h3>Subject Mock Tests</h3></div>' + rows : "";
+        $("subjectMockRows").querySelectorAll("[data-submock]").forEach(function (b) {
+          b.addEventListener("click", function () { startSubjectMock(b.getAttribute("data-submock")); });
+        });
+      });
+    }
   }
 
   /* ==================== LECTURE SCHEDULE ==================== */
@@ -736,24 +882,24 @@
       '<div style="flex:1; min-width:230px;"><h3 style="margin:0 0 0.2rem; font-size:1.3rem;">Lecture Schedule</h3><p style="margin:0; color:var(--muted); max-width:66ch;">ASF Act is completed first, from 7 to 20 December 2026: one lecture every day, the 100-MCQ full video, two days of revision and a mock test on both Sundays. After that, one subject is completed each week — one lecture every day from Monday to Saturday, and a mock test of that subject on Sunday.</p></div>' +
       '<span class="chip gold">Starts Monday, 7 December 2026</span></div>' +
       '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:1.1rem;"><span class="chip gold">ASF Act first — 7 to 20 Dec</span><span class="chip">Then English, Mathematics, GK, Islamiat</span><span class="chip gold">Sunday mock tests</span></div>';
-    html += '<div class="card" style="margin-bottom:1rem; overflow:hidden;"><div class="week-head dark"><span class="chip gold">Weeks 1–2</span><div style="flex:1;"><h4>ASF Act — 7 – 20 December 2026</h4><p>9 lectures + 100 MCQs full video + revision + 2 Sunday mock tests · Videos: Educate Pakistan with Muhammad Nasir</p></div></div><table class="sched-table">' +
+    html += '<div class="card" style="margin-bottom:1rem; overflow:hidden;"><div class="week-head dark"><span class="chip gold">Weeks 1–2</span><div style="flex:1;"><h4>ASF Act — 7 – 20 December 2026</h4><p>9 lectures + 100 MCQs full video + revision + 2 Sunday mock tests · Videos: Educate Pakistan with Muhammad Nasir</p></div></div><div class="table-wrap"><table class="sched-table">' +
       (scheduleData.asf_plan || []).map(function (r) {
         return "<tr><td>" + esc(r.day) + "</td><td><b>" + esc(r.title) + '</b></td><td style="text-align:right;"><span class="chip gold">' + esc(r.detail) + "</span></td></tr>";
-      }).join("") + "</table></div>";
+      }).join("") + "</table></div></div>";
     (scheduleData.weeks || []).forEach(function (w, wi) {
       var s = getSubject(w.subject_id);
       if (!s) return;
       var days = w.days || [];
       var subj = subjectCache[w.subject_id];
       var topics = subj ? subj.topics : s.topics || [];
-      html += '<div class="card" style="margin-bottom:1rem; overflow:hidden;"><div class="week-head dark"><span class="chip gold">' + esc(w.week) + '</span><div style="flex:1;"><h4>' + s.name + " — " + esc(w.dates) + '</h4><p>6 lectures this week + Sunday mock test</p></div></div><table class="sched-table">' +
+      html += '<div class="card" style="margin-bottom:1rem; overflow:hidden;"><div class="week-head dark"><span class="chip gold">' + esc(w.week) + '</span><div style="flex:1;"><h4>' + s.name + " — " + esc(w.dates) + '</h4><p>6 lectures this week + Sunday mock test</p></div></div><div class="table-wrap"><table class="sched-table">' +
         topics.map(function (t, ti) {
           var done = !!progress[s.id + "-" + ti];
           var day = days[ti] || ["", ""];
           return "<tr><td>" + esc(day[0] + " " + day[1]) + "</td><td><b>Lecture " + (ti + 1) + ": " + esc(t.title) + "</b> — " + t.lectures.map(function (l) { return esc(l.title); }).join(" · ") + '</td><td style="text-align:right;">' + (done ? '<span class="chip">Complete ✓</span>' : '<span class="chip gold">Scheduled</span>') + "</td></tr>";
         }).join("") +
         '<tr><td>' + esc(w.sunday || "") + "</td><td><b>" + s.name + ' Mock Test</b> — weekly test of this subject</td><td style="text-align:right;"><span class="chip">Test</span></td></tr>' +
-        "</table></div>";
+        "</table></div></div>";
     });
     html += '<div class="card" style="padding:1.1rem 1.25rem;"><b>After all subjects:</b> <span style="color:var(--muted);">Full revision of all subjects and full mock tests (50 MCQs, 30 minutes) until the ASF test.</span></div>';
     $("content").innerHTML = html;
@@ -808,24 +954,26 @@
         // Topic handouts render immediately from the cached subject detail
         // (no full content is fetched for the list — content loads only
         // when a handout is opened). Admin-uploaded handouts are slotted
-        // in under their own topic when they arrive.
+        // in under their own topic when they arrive. A subject with no
+        // uploaded lecture video keeps its handouts locked.
+        var hasVideo = subjectHasVideo(s);
         var rows = s.topics.map(function (t, i) {
-          var unlocked = isTopicUnlocked(s.id, i);
-          return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Handout ' + (i + 1) + " — " + esc(t.title) + "</b><span>" + s.name + " · Topic " + (i + 1) + " of " + s.topics.length + (t.mcq_count > 0 ? " · " + t.mcq_count + " questions — question, answer & detail" : " · Topic notes · " + t.notes.length + " key points") + (t.topic_date ? " · " + esc(t.topic_date) : "") + (unlocked ? "" : " · &#128274; " + LOCK_MSG) + '</span></div>' + (unlocked ? '<button class="btn small ghost" data-handout="' + i + '">View handout</button>' : '<button class="btn small" disabled>Locked</button>') + "</div>";
+          var unlocked = hasVideo && isTopicUnlocked(s.id, i);
+          return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Handout ' + (i + 1) + " — " + esc(t.title) + "</b><span>" + s.name + " · Topic " + (i + 1) + " of " + s.topics.length + (t.mcq_count > 0 ? " · " + t.mcq_count + " questions — question, answer & detail" : " · Topic notes · " + t.notes.length + " key points") + (t.topic_date ? " · " + esc(t.topic_date) : "") + (unlocked ? "" : " · &#128274; " + (!hasVideo ? HANDOUT_LOCK_MSG : lockText(s, i))) + '</span></div>' + (unlocked ? '<button class="btn small ghost" data-handout="' + i + '">View handout</button>' : '<button class="btn small" disabled>Locked</button>') + "</div>";
         });
-        listBox.innerHTML = '<div class="card">' + rows.join("") + "</div>";
+        listBox.innerHTML = (hasVideo ? "" : '<div class="card" style="padding:0.9rem 1.1rem; margin-bottom:0.9rem; background:var(--amber-soft); border-color:var(--amber);"><b>&#128274; Handouts locked</b><p style="margin:0.3rem 0 0; color:var(--ink-2); font-size:0.92rem;">' + HANDOUT_LOCK_MSG + ' — is subject ki videos upload hote hi handouts khul jayenge.</p></div>') + '<div class="card">' + rows.join("") + "</div>";
         bindHandoutRows();
         apiOrNull("/api/handouts?subject=" + sid).then(function (up) {
           var allRows = rows.slice();
           var withTopic = (up || []).filter(function (h) { return h.topic_idx != null; }).sort(function (a, b) { return a.topic_idx - b.topic_idx; });
           withTopic.forEach(function (h) {
-            var row = '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>' + esc(h.title) + '</b><span>Added by admin · Handout ' + (h.topic_idx + 1) + "</span></div>" + (h.file_url ? '<a class="btn small gold" href="' + esc(h.file_url) + '" target="_blank" rel="noopener">Open</a>' : '<span class="chip">New</span>') + "</div>";
+            var row = '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>' + esc(h.title) + '</b><span>Added by admin · Handout ' + (h.topic_idx + 1) + (hasVideo ? "" : " · &#128274; " + HANDOUT_LOCK_MSG) + "</span></div>" + (hasVideo ? (h.file_url ? '<a class="btn small gold" href="' + esc(h.file_url) + '" target="_blank" rel="noopener">Open</a>' : '<span class="chip">New</span>') : '<button class="btn small" disabled>Locked</button>') + "</div>";
             allRows.splice(Math.min(h.topic_idx + 1, allRows.length), 0, row);
           });
           var extra = (up || []).filter(function (h) { return h.topic_idx == null; }).map(function (h) {
-            return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>' + esc(h.title) + '</b><span>Added by admin</span></div>' + (h.file_url ? '<a class="btn small gold" href="' + esc(h.file_url) + '" target="_blank" rel="noopener">Open</a>' : '<span class="chip">New</span>') + "</div>";
+            return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>' + esc(h.title) + '</b><span>Added by admin' + (hasVideo ? "" : " · &#128274; " + HANDOUT_LOCK_MSG) + "</span></div>" + (hasVideo ? (h.file_url ? '<a class="btn small gold" href="' + esc(h.file_url) + '" target="_blank" rel="noopener">Open</a>' : '<span class="chip">New</span>') : '<button class="btn small" disabled>Locked</button>') + "</div>";
           }).join("");
-          listBox.innerHTML = '<div class="card">' + allRows.join("") + extra + "</div>";
+          listBox.innerHTML = (hasVideo ? "" : '<div class="card" style="padding:0.9rem 1.1rem; margin-bottom:0.9rem; background:var(--amber-soft); border-color:var(--amber);"><b>&#128274; Handouts locked</b><p style="margin:0.3rem 0 0; color:var(--ink-2); font-size:0.92rem;">' + HANDOUT_LOCK_MSG + ' — is subject ki videos upload hote hi handouts khul jayenge.</p></div>') + '<div class="card">' + allRows.join("") + extra + "</div>";
           bindHandoutRows();
         });
         function bindHandoutRows() {
@@ -1120,7 +1268,9 @@
     bindBackBar();
     Promise.all([apiOrNull("/api/settings/mock"), ensureAttempts()]).then(function (res) {
       if (currentView !== "mock") return;
-      var st = res[0] || { open_date: null, is_open: false, attempted: false };
+      var st = res[0] || { open_date: null, is_open: false, attempted: false, attempts_used: 0, max_attempts: 1 };
+      var maxAtt = st.max_attempts || 1;
+      var usedAtt = st.attempts_used || 0;
       var att = attempts["mock:full"];
       var head = backBarHTML() +
         '<div class="card" style="padding:1.5rem 1.6rem; text-align:center; max-width:760px; margin:0 auto;">' +
@@ -1138,28 +1288,55 @@
         '<div class="card stat"><span>ASF Act</span><b>10 MCQs</b></div>' +
         '<div class="card stat"><span>Negative Marking</span><b>None</b></div>' +
         '</div>';
-      var foot = '<div class="card" style="padding:1rem 1.2rem; text-align:left; margin-bottom:1.4rem;"><b>Before you start</b><ul class="steps-num" style="margin:0.6rem 0 0;"><li>One attempt per mock test — once you submit, you cannot start it again.</li><li>Select an answer, then press Done to lock it. You can go back with Previous to change an unlocked answer.</li><li>Skipped questions stay unanswered — go back and answer them before you press Submit Test.</li><li>When the time ends, the test submits itself automatically.</li><li>The result shows your score, subject-wise marks and the correct answers.</li></ul></div>';
-      if (att || st.attempted) {
+      var foot = '<div class="card" style="padding:1rem 1.2rem; text-align:left; margin-bottom:1.4rem;"><b>Before you start</b><ul class="steps-num" style="margin:0.6rem 0 0;"><li>Attempts allowed: ' + maxAtt + (usedAtt ? " — you have used " + usedAtt + "." : ".") + '</li><li>Select an answer, then press Done to lock it. You can go back with Previous to change an unlocked answer.</li><li>Skipped questions stay unanswered — go back and answer them before you press Submit Test.</li><li>When the time ends, the test submits itself automatically.</li><li>The result shows your score, subject-wise marks and the correct answers.</li></ul></div>';
+      var subjSection = '<div id="mockSubjectList" style="max-width:760px; margin:1.4rem auto 0; text-align:left;"></div>';
+      if (st.attempted) {
         content.innerHTML = head +
-          '<div class="card" style="padding:1.2rem 1.4rem; margin-bottom:1.2rem; background:var(--gold-soft); border-color:var(--gold);"><b>You already attempted the Full Mock Test — one attempt only.</b><p style="margin:0.4rem 0 0; color:var(--ink-2);">' + (att ? "Your score: <b>" + att.score + "/" + att.total + "</b>." : "") + ' You can see the full result in My Results.</p></div>' +
-          '<button class="btn gold big" id="mockResultsBtn">View My Results</button></div>';
+          '<div class="card" style="padding:1.2rem 1.4rem; margin-bottom:1.2rem; background:var(--gold-soft); border-color:var(--gold);"><b>You have used all ' + maxAtt + ' attempt' + (maxAtt > 1 ? "s" : "") + ' of the Full Mock Test.</b><p style="margin:0.4rem 0 0; color:var(--ink-2);">' + (att ? "Your latest score: <b>" + att.score + "/" + att.total + "</b>." : "") + ' You can see the full result in My Results.</p></div>' +
+          '<button class="btn gold big" id="mockResultsBtn">View My Results</button></div>' + subjSection;
         bindBackBar();
         $("mockResultsBtn").addEventListener("click", function () { showView("results"); });
+        renderMockSubjectList();
         return;
       }
       if (!st.is_open) {
         content.innerHTML = head +
           '<div class="card" style="padding:1.2rem 1.4rem; margin-bottom:1.2rem; background:var(--gold-soft); border-color:var(--gold);"><b>' + (st.open_date ? "Mock test " + fmtDate(st.open_date) + " ko open hoga." : "Mock test abhi band hai.") + '</b><p style="margin:0.4rem 0 0; color:var(--ink-2);">' + (st.open_date ? "Is date se pehle mock test start nahi hoga. Tab tak lectures, handouts aur quizzes se tayyari karein." : "Admin jald opening date batayenge. Tab tak lectures, handouts aur quizzes se tayyari karein.") + '</p></div>' +
           '<button class="btn" disabled>Start Mock Test</button>' +
-          '<p style="color:var(--muted); font-size:0.9rem;">One attempt only. Timer: 30:00.</p></div>';
+          '<p style="color:var(--muted); font-size:0.9rem;">Attempts allowed: ' + maxAtt + '. Timer: 30:00.</p></div>' + subjSection;
         bindBackBar();
+        renderMockSubjectList();
         return;
       }
       content.innerHTML = head + foot +
         '<button class="btn gold big" id="startMockBtn">Start Mock Test</button>' +
-        '<p style="color:var(--muted); font-size:0.9rem;">One attempt only. Timer: 30:00.</p></div>';
+        '<p style="color:var(--muted); font-size:0.9rem;">Attempts allowed: ' + maxAtt + (usedAtt ? " · Used: " + usedAtt : "") + '. Timer: 30:00.</p></div>' + subjSection;
       bindBackBar();
       $("startMockBtn").addEventListener("click", startMockTest);
+      renderMockSubjectList();
+    });
+  }
+
+  // Subject mock tests on the Full Mock Test page (same list as in each
+  // subject's Quizzes tab — only mocks assigned to this student).
+  function renderMockSubjectList() {
+    var box = $("mockSubjectList");
+    if (!box) return;
+    ensureSubjectMocks().then(function (list) {
+      if (!$("mockSubjectList") || currentView !== "mock") return;
+      if (!list.length) { box.innerHTML = ""; return; }
+      box.innerHTML = '<div class="section-title"><h3>Subject Mock Tests</h3></div>' + list.map(function (m) {
+        var s = getSubject(m.subject_id);
+        var state = m.attempts_used >= m.max_attempts
+          ? '<span class="chip">Attempted ✓ · ' + m.attempts_used + "/" + m.max_attempts + ' attempts used</span><button class="btn small" disabled>Done</button>'
+          : (!m.is_open
+            ? '<span class="chip">Opens ' + fmtDate(m.open_date) + '</span><button class="btn small" disabled>Closed</button>'
+            : '<button class="btn small gold" data-submock="' + m.id + '">Start Mock Test</button>');
+        return '<div class="card quiz-row"><div style="flex:1; min-width:200px;"><b>' + esc(m.title) + '</b><span>' + esc(s ? s.name : m.subject_id) + ' · ' + m.question_count + ' MCQs · Attempts allowed: ' + m.max_attempts + (m.open_date ? " · Opens " + fmtDate(m.open_date) : "") + "</span></div>" + state + "</div>";
+      }).join("");
+      box.querySelectorAll("[data-submock]").forEach(function (b) {
+        b.addEventListener("click", function () { startSubjectMock(b.getAttribute("data-submock")); });
+      });
     });
   }
 
@@ -1173,30 +1350,44 @@
   function startQuiz(subjectId) {
     var s = getSubject(subjectId);
     api("/api/quizzes/weekly?subject=" + subjectId).then(function (j) {
-      launchQuiz("weekly", s.name + " — Weekly Quiz", j.questions, (j.time_minutes || 10) * 60, s.name, subjectId, null, "weekly:" + subjectId, 1, { view: "subject", arg: subjectId, tab: "quizzes", label: "Back to Quizzes" });
+      launchQuiz("weekly", s.name + " — Weekly Quiz", j.questions, (j.time_minutes || 10) * 60, s.name, subjectId, null, "weekly:" + subjectId, 1, quizReturnFor(subjectId, "quizzes"));
     }).catch(function (err) { toast(err.message); });
   }
-  function startLectureQuiz(subjectId, topicIdx, lectureIdx) {
+  function startLectureQuiz(subjectId, topicIdx, lectureIdx, fromTab) {
     var s = getSubject(subjectId);
     api("/api/quizzes/lecture?subject=" + subjectId + "&topic=" + topicIdx + "&lecture=" + lectureIdx).then(function (j) {
       var t = (subjectCache[subjectId] || s).topics[topicIdx];
-      launchQuiz("lecture", s.name + " — Lecture Quiz", j.questions, (j.time_minutes || 5) * 60, s.name, subjectId, null, "lec:" + subjectId + ":" + topicIdx + ":" + lectureIdx, 1, { view: "subject", arg: subjectId, tab: "quizzes", label: "Back to Quizzes" });
+      launchQuiz("lecture", s.name + " — Lecture Quiz", j.questions, (j.time_minutes || 5) * 60, s.name, subjectId, null, "lec:" + subjectId + ":" + topicIdx + ":" + lectureIdx, 1, quizReturnFor(subjectId, fromTab || "quizzes"));
     }).catch(function (err) { toast(err.message); });
   }
-  function startAsfLectureQuiz(topicIdx) {
+  function startAsfLectureQuiz(topicIdx, fromTab) {
     api("/api/quizzes/asf-lecture?topic=" + topicIdx).then(function (j) {
-      launchQuiz("asflec", "ASF Act — Lecture Quiz", j.questions, (j.time_minutes || 10) * 60, "ASF Act", "asf", null, "asflec:" + topicIdx, 1, { view: "subject", arg: "asf", tab: "quizzes", label: "Back to Quizzes" });
+      launchQuiz("asflec", "ASF Act — Lecture Quiz", j.questions, (j.time_minutes || 10) * 60, "ASF Act", "asf", null, "asflec:" + topicIdx, 1, quizReturnFor("asf", fromTab || "quizzes"));
     }).catch(function (err) { toast(err.message); });
   }
   function startAsfMock(n) {
     api("/api/quizzes/asf-mock?n=" + n).then(function (j) {
-      launchQuiz("asfmock", "ASF Act — Mock Test " + n, j.questions, (j.time_minutes || 70) * 60, "ASF Act", "asf", null, "asfmock:" + n, 1, { view: "subject", arg: "asf", tab: "quizzes", label: "Back to Quizzes" });
+      launchQuiz("asfmock", "ASF Act — Mock Test " + n, j.questions, (j.time_minutes || 70) * 60, "ASF Act", "asf", null, "asfmock:" + n, 1, quizReturnFor("asf", "quizzes"));
+    }).catch(function (err) { toast(err.message); });
+  }
+  function startCustomQuiz(subjectId, quizId) {
+    api("/api/quizzes/custom?quiz=" + quizId).then(function (j) {
+      var s = getSubject(subjectId);
+      launchQuiz("quiz", j.title, j.questions, (j.time_minutes || 10) * 60, s ? s.name : subjectId, subjectId, null, "custom:" + quizId, 1, quizReturnFor(subjectId, "quizzes"));
+    }).catch(function (err) { toast(err.message); });
+  }
+  function startSubjectMock(mockId) {
+    api("/api/subject-mocks/" + mockId + "/questions").then(function (j) {
+      var m = (subjectMocksCache || []).filter(function (x) { return x.id === mockId; })[0];
+      var subjectId = m ? m.subject_id : null;
+      var s = subjectId ? getSubject(subjectId) : null;
+      launchQuiz("submock", j.title, j.questions, (j.time_minutes || 10) * 60, s ? s.name : "Mock Test", subjectId, null, "submock:" + mockId, 1, subjectId ? quizReturnFor(subjectId, "quizzes") : { view: "mock", label: "Back to Mock Test" });
     }).catch(function (err) { toast(err.message); });
   }
   function startMockTest() {
     // Re-check the gate right before starting (the intro already checked it).
     api("/api/settings/mock").then(function (st) {
-      if (st.attempted || attempts["mock:full"]) { toast("You have already attempted the Full Mock Test. One attempt only."); return; }
+      if (st.attempted) { toast("You have used all " + (st.max_attempts || 1) + " attempt" + ((st.max_attempts || 1) > 1 ? "s" : "") + " of the Full Mock Test."); return; }
       if (!st.is_open) { toast(st.open_date ? "The Full Mock Test opens on " + fmtDate(st.open_date) + "." : "The Full Mock Test is closed right now."); return; }
       api("/api/mock").then(function (j) {
         launchQuiz("mock", "Full Mock Test — ASF Preparation", j.questions, (j.time_minutes || 30) * 60, "Mock", null, null, "mock:full", 1, { view: "mock", label: "Back to Mock Test" });
@@ -1257,6 +1448,7 @@
       '<button class="btn ghost" id="quizPrev"' + (quiz.current === 0 ? " disabled" : "") + '>Previous</button>' +
       (quiz.locked[quiz.current] ? "" : '<button class="btn gold" id="quizDone"' + (quiz.answers[quiz.current] === null ? " disabled" : "") + '>Done — Lock Answer</button>') +
       '<span style="flex:1;"></span>' +
+      '<button class="btn gold" id="quizFinish">Finish</button>' +
       '<button class="btn" id="quizNext">' + (quiz.current === total - 1 ? "Finish — Review" : "Skip") + "</button>" +
       "</div>" +
       '<div class="qw-dots">' + quiz.questions.map(function (_, i) {
@@ -1296,6 +1488,9 @@
       if (quiz.current < quiz.questions.length - 1) { quiz.current++; renderQuiz(); }
       else finishQuizReview();
     });
+    // Finish button: jump straight to the review screen from any question
+    // (answered or not — the review screen lists skipped questions too).
+    $("quizFinish").addEventListener("click", function () { finishQuizReview(); });
     document.querySelectorAll("[data-dot]").forEach(function (d) {
       d.addEventListener("click", function () {
         var i = parseInt(d.getAttribute("data-dot"), 10);
@@ -1463,12 +1658,12 @@
       if (!myResults.length) {
         html += '<div class="card empty"><h3 style="margin:0 0 0.4rem; color:var(--ink);">No results yet</h3><p style="margin:0;">Attempt a lecture quiz, a weekly quiz or a mock test — your results will appear here.</p></div>';
       } else {
-        html += '<div class="card"><table class="sched-table"><tr><th style="text-align:left;">Test</th><th>Score</th><th>Percentage</th><th>Date</th></tr>' +
+        html += '<div class="card"><div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Test</th><th>Score</th><th>Percentage</th><th>Date</th></tr>' +
           myResults.map(function (r) {
             var total = r.total || 0;
             var pct = total ? Math.round((r.score / total) * 100) : 0;
             return "<tr><td><b>" + esc(r.title) + "</b><br><span style='color:var(--muted); font-size:0.86rem;'>" + esc(r.subject || "") + "</span></td><td><b>" + r.score + "/" + total + "</b></td><td>" + pct + "%</td><td>" + new Date(r.taken_at).toLocaleDateString() + "</td></tr>";
-          }).join("") + "</table></div>";
+          }).join("") + "</table></div></div>";
       }
       content.innerHTML = html;
       bindBackBar();
@@ -1498,13 +1693,14 @@
       if (!rows.length) {
         html += '<div class="card empty"><h3 style="margin:0 0 0.4rem; color:var(--ink);">No mock test results yet</h3><p style="margin:0;">Attempt the full mock test to appear on the leaderboard.</p></div>';
       } else {
-        html += '<div class="card"><table class="sched-table"><tr><th style="text-align:left;">Rank</th><th style="text-align:left;">Student</th><th>Score</th><th>Percentage</th></tr>' +
+        html += '<div class="card"><div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Rank</th><th style="text-align:left;">Student</th><th>Score</th><th>Percentage</th></tr>' +
           rows.map(function (r, i) {
             var me = session && r.username === session.username;
             var rank = r.rank || (i + 1);
             var badge = rank === 1 ? "&#129351;" : rank === 2 ? "&#129352;" : rank === 3 ? "&#129353;" : "#" + rank;
-            return '<tr' + (me ? ' class="me-row"' : "") + "><td><b>" + badge + "</b></td><td><b>" + esc(r._name) + "</b>" + (me ? ' <span class="chip gold">You</span>' : "") + "</td><td><b>" + r.score + "/" + r.total + "</b></td><td>" + r.percentage + "%</td></tr>";
-          }).join("") + "</table></div>";
+            var cls = (rank <= 3 ? " rank-" + rank : "") + (me ? " me-row" : "");
+            return '<tr class="lb-row' + cls + '"><td><b>' + badge + "</b></td><td><b>" + esc(r._name) + "</b>" + (me ? ' <span class="chip gold">You</span>' : "") + "</td><td><b>" + r.score + "/" + r.total + "</b></td><td>" + r.percentage + "%</td></tr>";
+          }).join("") + "</table></div></div>";
       }
       content.innerHTML = html;
       bindBackBar();
@@ -1540,7 +1736,41 @@
       '<button class="btn ghost" id="feeHelp">Contact Admin</button></div>';
     $("content").innerHTML = html;
     bindBackBar();
-    $("feeHelp").addEventListener("click", function () { showView("help"); });
+    $("feeHelp").addEventListener("click", function () { showView("contact"); });
+  }
+
+  /* ==================== CONTACT ADMIN ==================== */
+  // The Contact Admin button opens THIS view — never the Instructions tab.
+  // Every link here is a verified live profile of @rozgarpakistanupdate.
+  function contactLinksHTML() {
+    var verified = {
+      whatsapp: "https://whatsapp.com/channel/0029Vb9YnAnI7Be6HjimDx3p",
+      facebook: "https://www.facebook.com/rozgarpakistanupdate",
+      instagram: "https://www.instagram.com/rozgarpakistanupdate",
+      tiktok: "https://www.tiktok.com/@rozgarpakistanupdate",
+    };
+    var byKey = {};
+    socials.forEach(function (s) { if (s.key) byKey[s.key] = s.url; });
+    function link(key, label) {
+      var url = byKey[key] || verified[key];
+      if (!url) return "";
+      return '<a class="btn ' + (key === "whatsapp" ? "gold" : "ghost") + '" href="' + esc(url) + '" target="_blank" rel="noopener">' + label + "</a>";
+    }
+    return '<div style="display:flex; gap:0.6rem; flex-wrap:wrap;">' +
+      link("whatsapp", "Open WhatsApp Channel") +
+      link("facebook", "Facebook") +
+      link("instagram", "Instagram") +
+      link("tiktok", "TikTok") +
+      "</div>";
+  }
+  function renderContact() {
+    var html = backBarHTML() +
+      '<div class="help-card"><h3>Contact Admin</h3><p>If you have a problem with login, payment or a lecture, contact the admin on the WhatsApp channel. For admissions and fee payment, message the admin with your payment screenshot.</p></div>' +
+      '<div class="help-card"><h4>Contact &amp; Links</h4><p style="margin-bottom:0.9rem;">Rozgar Pakistan Update — all links are the official accounts:</p>' + contactLinksHTML() +
+      '<p style="margin-top:0.9rem;">WhatsApp Channel: <a href="https://whatsapp.com/channel/0029Vb9YnAnI7Be6HjimDx3p" target="_blank" rel="noopener">Open channel</a><br>Facebook, Instagram and TikTok: @rozgarpakistanupdate</p></div>' +
+      '<div class="help-card"><h4>Before you message</h4><ol class="steps-num"><li>Write your full name and username.</li><li>For fee payment, attach the payment screenshot.</li><li>For a lecture problem, write the subject and lecture name.</li></ol></div>';
+    $("content").innerHTML = html;
+    bindBackBar();
   }
 
   /* ==================== HELP / INSTRUCTIONS ==================== */
@@ -1563,7 +1793,7 @@
       "<li>When the timer ends, the test submits itself automatically.</li>" +
       "<li>The result shows your score, subject-wise marks and the correct answers.</li>" +
       "</ol></div>" +
-      '<div class="help-card"><h4>Contact &amp; Links</h4><p>Rozgar Pakistan Update — WhatsApp Channel: <a href="https://whatsapp.com/channel/0029Vb9YnAnI7Be6HjimDx3p" target="_blank" rel="noopener">Open channel</a></p><p>Facebook, Instagram and TikTok: @rozgarpakistanupdate</p></div>';
+      '<div class="help-card"><h4>Contact &amp; Links</h4><p style="margin-bottom:0.9rem;">Rozgar Pakistan Update — all links are the official accounts:</p>' + contactLinksHTML() + '<p style="margin-top:0.9rem;">WhatsApp Channel: <a href="https://whatsapp.com/channel/0029Vb9YnAnI7Be6HjimDx3p" target="_blank" rel="noopener">Open channel</a><br>Facebook, Instagram and TikTok: @rozgarpakistanupdate</p></div>';
     $("content").innerHTML = html;
     bindBackBar();
   }
@@ -1574,48 +1804,100 @@
     var content = $("content");
     content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading admin panel…</p></div>';
     bindBackBar();
-    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings")]).then(function (res) {
+    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings"), apiOrNull("/api/admin/subject-mocks"), apiOrNull("/api/admin/quizzes")]).then(function (res) {
       var students = res[0] || [];
       var results = res[1] || [];
       var mockSettings = res[2] || {};
+      var subjectMocks = res[3] || [];
+      var customQuizzes = res[4] || [];
+      var maxAtt = mockSettings.mock_max_attempts || 1;
       var html = backBarHTML() + '<div class="section-title"><h3>Admin Panel</h3><span class="chip">' + students.length + " students</span></div>" +
         '<div class="stat-grid three" style="margin-bottom:1rem;">' +
         '<div class="card stat"><span>Total Students</span><b>' + students.length + "</b></div>" +
         '<div class="card stat"><span>Active Accounts</span><b>' + students.filter(function (s) { return s.status === "Active"; }).length + "</b></div>" +
         '<div class="card stat"><span>Mock Tests Taken</span><b>' + results.filter(function (r) { return r.kind === "mock"; }).length + "</b></div></div>" +
-        '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.4rem;">Full Mock Test — Opening Date</h4>' +
-        '<p class="note" style="margin:0 0 0.8rem;">The Full Mock Test stays closed for students until the opening date you set here. Leave the date empty to keep it closed. Students see "Mock test [date] ko open hoga". One attempt per student is enforced by the system.</p>' +
-        '<form id="adminMockForm" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;"><input class="input" id="mockOpenDate" type="date" style="max-width:220px;" value="' + esc(mockSettings.open_date || "") + '" /><button class="btn gold" type="submit">Save Date</button><button class="btn ghost" type="button" id="mockClearDate">Clear — Keep Closed</button><span style="color:var(--muted); font-size:0.9rem;">' + (mockSettings.open_date ? "Currently opens on " + fmtDate(mockSettings.open_date) + "." : "Currently closed — no opening date set.") + "</span></form></div>" +
+        '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.4rem;">Full Mock Test — Opening Date &amp; Attempts</h4>' +
+        '<p class="note" style="margin:0 0 0.8rem;">The Full Mock Test stays closed for students until the opening date you set here. Leave the date empty to keep it closed. Students see "Mock test [date] ko open hoga". Each student may take it up to the max attempts you set (default 1).</p>' +
+        '<form id="adminMockForm" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;"><input class="input" id="mockOpenDate" type="date" style="max-width:220px;" value="' + esc(mockSettings.mock_open_date || "") + '" /><label style="font-weight:700; font-size:0.9rem;">Max attempts <select class="input" id="mockMaxAtt" style="max-width:90px; display:inline-block; margin-left:0.3rem;"><option value="1"' + (maxAtt === 1 ? " selected" : "") + '>1</option><option value="2"' + (maxAtt === 2 ? " selected" : "") + '>2</option><option value="3"' + (maxAtt === 3 ? " selected" : "") + '>3</option></select></label><button class="btn gold" type="submit">Save</button><button class="btn ghost" type="button" id="mockClearDate">Clear — Keep Closed</button><span style="color:var(--muted); font-size:0.9rem;">' + (mockSettings.mock_open_date ? "Currently opens on " + fmtDate(mockSettings.mock_open_date) + "." : "Currently closed — no opening date set.") + "</span></form>" +
+        '<form id="adminMockResetForm" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center; margin-top:0.9rem; border-top:1px solid var(--line); padding-top:0.9rem;"><span style="font-weight:700; font-size:0.9rem;">Reset a student\'s mock attempt:</span><select class="input" id="mockResetStudent" style="max-width:260px;">' + students.filter(function (s) { return s.role !== "admin"; }).map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + " (" + esc(s.username) + ")</option>"; }).join("") + '</select><button class="btn ghost" type="submit">Reset Mock Attempt</button><span style="color:var(--muted); font-size:0.88rem;">Deletes their mock attempt + mock result, so they can take it again.</span></form></div>' +
+        '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.4rem;">Subject Mock Tests</h4>' +
+        '<p class="note" style="margin:0 0 0.8rem;">Create a mock test for one subject. Questions come from that subject\'s question bank. Leave the date empty to open it at once; choose students or leave it on "All students".</p>' +
+        '<form id="adminSubMockForm" class="form-grid"><input class="input" id="smTitle" placeholder="Mock title * (e.g. English Mock Test 1)" required /><select class="input" id="smSubject">' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="smCount" type="number" min="1" max="200" value="10" placeholder="Question count" /><input class="input" id="smDate" type="date" /><select class="input" id="smMaxAtt"><option value="1">Max attempts: 1</option><option value="2">Max attempts: 2</option><option value="3">Max attempts: 3</option></select><select class="input" id="smAssign" multiple size="3" title="Hold Ctrl to select more than one — empty means all students">' + students.filter(function (s) { return s.role !== "admin"; }).map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + " (" + esc(s.username) + ")</option>"; }).join("") + '</select><button class="btn gold" type="submit">Create Subject Mock</button></form>' +
+        '<p class="note">Assign: leave the student list empty for all students, or select specific students (hold Ctrl/Cmd to pick more than one).</p>' +
+        (subjectMocks.length ? '<div style="margin-top:0.8rem;">' + subjectMocks.map(function (m) {
+          var s = getSubject(m.subject_id);
+          return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(m.title) + '</b><span>' + esc(s ? s.name : m.subject_id) + " · " + m.question_count + " MCQs · Attempts: " + m.max_attempts + (m.open_date ? " · Opens " + fmtDate(m.open_date) : " · Open now") + " · " + (m.assigned_to && m.assigned_to.length ? m.assigned_to.length + " student(s) assigned" : "All students") + " · " + (m.students_attempted || 0) + " attempted</span></div>" + '<button class="btn small ghost" data-del-submock="' + m.id + '" data-title="' + esc(m.title) + '">Delete</button></div>';
+        }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0.8rem 0 0;">No subject mock tests yet.</p>') + "</div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Student</h4>' +
-        '<form id="adminAddForm" class="form-grid"><input class="input" id="admName" placeholder="Full name *" required /><input class="input" id="admUsername" placeholder="Username (no spaces) *" required /><input class="input" id="admEmail" type="email" placeholder="Email" /><input class="input" id="admWhats" placeholder="WhatsApp number" /><input class="input" id="admPass" type="password" placeholder="Password (min 6) *" required /><button class="btn gold" type="submit">Add Student</button></form>' +
+        '<form id="adminAddForm" class="form-grid"><input class="input" id="admName" placeholder="Full name *" required /><input class="input" id="admUsername" placeholder="Username (no spaces) *" required /><input class="input" id="admEmail" type="email" placeholder="Email" /><input class="input" id="admWhats" placeholder="WhatsApp number" /><input class="input" id="admNotes" placeholder="Notes (optional)" /><select class="input" id="admPayMethod"><option value="">Payment method — not set</option><option>JazzCash</option><option>Easypaisa</option><option>Bank transfer</option><option>Cash</option></select>' +
+        '<div class="pw-wrap"><input class="input" id="admPass" type="password" placeholder="Password *" required /><button class="pw-eye" type="button" id="admPassEye" aria-label="Show password">&#128065;</button></div>' +
+        '<p class="note" style="grid-column:1/-1; margin:-0.2rem 0 0;">Password must be at least 8 characters, with one capital letter, one number and one special character (e.g. @).</p>' +
+        '<p class="note err" id="admPassErr" style="grid-column:1/-1; display:none;"></p>' +
+        '<label class="note" style="grid-column:1/-1;">Payment screenshot (image, under 3 MB)<br /><input class="input" id="admShot" type="file" accept="image/*" style="margin-top:0.3rem;" /></label>' +
+        '<button class="btn gold" type="submit">Add Student</button></form>' +
         '<p class="note">New accounts are created Active. The student can log in from any device with the username/email and password you set — the account lives in the database, not on one phone.</p></div>' +
-        '<div class="card" style="margin-bottom:1rem;"><div class="row-head"><h4>Students</h4><button class="btn small gold" id="exportStudentsCsv">Download CSV</button></div><table class="sched-table"><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Username / Email</th><th style="text-align:left;">Course</th><th>Status</th><th style="text-align:right;">Actions</th></tr>' +
+        '<div class="card" style="margin-bottom:1rem;"><div class="row-head"><h4>Students</h4><button class="btn small gold" id="exportStudentsCsv">Download CSV</button></div><div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Username / Email</th><th style="text-align:left;">Course</th><th style="text-align:left;">Notes</th><th style="text-align:left;">Fee</th><th style="text-align:left;">Screenshot</th><th>Status</th><th style="text-align:right;">Actions</th></tr>' +
         students.map(function (s) {
-          return "<tr><td><b>" + esc(s.name) + "</b>" + (s.whatsapp ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.whatsapp) + "</span>" : "") + "</td><td>" + esc(s.username) + "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.email || "—") + "</span></td><td>" + esc(s.course || "asf") + '</td><td><span class="chip' + (s.status === "Active" ? " gold" : "") + '">' + esc(s.status) + '</span></td><td style="text-align:right;"><button class="btn small ghost" data-toggle-student="' + s.id + '" data-status="' + s.status + '">' + (s.status === "Active" ? "Disable" : "Enable") + '</button> <button class="btn small ghost" data-del-student="' + s.id + '" data-name="' + esc(s.name) + '">Delete</button></td></tr>';
-        }).join("") + "</table></div>" +
+          return "<tr><td><b>" + esc(s.name) + "</b>" + (s.whatsapp ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.whatsapp) + "</span>" : "") + "</td><td>" + esc(s.username) + "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.email || "—") + "</span></td><td>" + esc(s.course || "asf") + "</td><td>" + esc(s.notes || "—") + "</td><td>" + (s.fee != null ? "Rs " + s.fee : "Rs 1,000") + (s.payment_method ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.payment_method) + "</span>" : "") + "</td><td>" + (s.screenshot_url ? '<a href="' + esc(s.screenshot_url) + '" target="_blank" rel="noopener"><img src="' + esc(s.screenshot_url) + '" alt="Payment screenshot" style="width:44px; height:44px; object-fit:cover; border-radius:6px; border:1px solid var(--line); vertical-align:middle;" /></a>' : "—") + '</td><td><label class="switch"><input type="checkbox" data-student-switch="' + s.id + '"' + (s.status === "Active" ? " checked" : "") + ' /><i></i></label><br><span class="chip' + (s.status === "Active" ? " gold" : "") + '">' + esc(s.status) + '</span></td><td style="text-align:right;"><button class="btn small ghost" data-del-student="' + s.id + '" data-name="' + esc(s.name) + '">Delete</button></td></tr>';
+        }).join("") + "</table></div></div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Assignment</h4>' +
         '<form id="adminAssignForm" class="form-grid"><input class="input" id="asgTitle" placeholder="Assignment title *" required /><select class="input" id="asgSubject"><option value="">General</option>' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="asgDue" placeholder="Due date (e.g. 20 Dec 2026)" /><input class="input" id="asgFile" placeholder="File link (optional)" /><input class="input" id="asgDetail" placeholder="Details (optional)" /><button class="btn gold" type="submit">Add Assignment</button></form></div>' +
+        '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.4rem;">Add Quiz</h4>' +
+        '<p class="note" style="margin:0 0 0.8rem;">Create an MCQ quiz for one subject. Each question has 4 options and one correct answer. Students see it in that subject\'s Quizzes list — one attempt only, with the same review screen as other quizzes.</p>' +
+        '<form id="adminQuizForm" class="form-grid"><input class="input" id="cqTitle" placeholder="Quiz title * (e.g. English Grammar Quiz 1)" required /><select class="input" id="cqSubject">' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select></form>' +
+        '<div id="cqQuestions"></div>' +
+        '<div style="display:flex; gap:0.6rem; flex-wrap:wrap; margin-top:0.8rem;"><button class="btn ghost" type="button" id="cqAddQ">Add another question</button><button class="btn gold" type="button" id="cqSubmit">Create Quiz</button></div>' +
+        (customQuizzes.length ? '<div style="margin-top:0.8rem;">' + customQuizzes.map(function (q) {
+          var s = getSubject(q.subject_id);
+          return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(q.title) + '</b><span>' + esc(s ? s.name : q.subject_id) + " · " + q.question_count + " questions · One attempt</span></div>" + '<button class="btn small ghost" data-del-quiz="' + q.id + '" data-title="' + esc(q.title) + '">Delete</button></div>';
+        }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0.8rem 0 0;">No custom quizzes yet.</p>') + "</div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Handout</h4>' +
         '<form id="adminHandoutForm" class="form-grid"><input class="input" id="hndTitle" placeholder="Handout title *" required /><select class="input" id="hndSubject">' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="hndFile" placeholder="File URL (Drive link) *" required /><button class="btn gold" type="submit">Add Handout</button></form>' +
         '<p class="note">Upload the file to Google Drive and paste the link here — the LMS stores the link, not the file.</p></div>' +
-        '<div class="card"><div class="row-head"><h4>Results</h4><button class="btn small gold" id="exportResultsCsv">Download CSV</button></div><table class="sched-table"><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Test</th><th>Score</th><th>Date</th></tr>' +
+        '<div class="card"><div class="row-head"><h4>Results</h4><button class="btn small gold" id="exportResultsCsv">Download CSV</button></div><div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Test</th><th>Score</th><th>Date</th></tr>' +
         (results.slice(0, 50).map(function (r) {
           return "<tr><td><b>" + esc(r.student_name || r.username || "") + "</b></td><td>" + esc(r.test || r.title) + "</td><td><b>" + r.score + "/" + r.total + "</b></td><td>" + new Date(r.taken_at).toLocaleDateString() + "</td></tr>";
-        }).join("") || '<tr><td colspan="4" style="color:var(--muted);">No results yet.</td></tr>') + "</table></div>";
+        }).join("") || '<tr><td colspan="4" style="color:var(--muted);">No results yet.</td></tr>') + "</table></div></div>";
       content.innerHTML = html;
       bindBackBar();
       $("adminAddForm").addEventListener("submit", function (e) {
         e.preventDefault();
-        var body = { name: $("admName").value.trim(), username: $("admUsername").value.trim(), email: $("admEmail").value.trim(), whatsapp: $("admWhats").value.trim(), password: $("admPass").value, course: "asf" };
+        var errBox = $("admPassErr");
+        var pw = $("admPass").value;
+        var pwErr = passwordError(pw);
+        if (pwErr) {
+          errBox.textContent = pwErr;
+          errBox.style.display = "block";
+          return;
+        }
+        errBox.style.display = "none";
+        var body = { name: $("admName").value.trim(), username: $("admUsername").value.trim(), email: $("admEmail").value.trim(), whatsapp: $("admWhats").value.trim(), password: pw, course: "asf", notes: $("admNotes").value.trim(), payment_method: $("admPayMethod").value };
         if (!body.name || !body.username || !body.password) { toast("Name, username and password are required."); return; }
-        if (body.password.length < 6) { toast("Password must be at least 6 characters."); return; }
-        api("/api/admin/students", { method: "POST", body: body }).then(function () { toast("Student added: " + body.name); renderAdmin(); }).catch(function (err) { toast(err.message); });
+        var file = $("admShot").files && $("admShot").files[0];
+        function send() {
+          api("/api/admin/students", { method: "POST", body: body }).then(function () { toast("Student added: " + body.name); renderAdmin(); }).catch(function (err) { toast(err.message); });
+        }
+        if (file) {
+          if (file.size > 3 * 1024 * 1024) { toast("Screenshot must be under 3 MB."); return; }
+          var reader = new FileReader();
+          reader.onload = function () { body.screenshot = reader.result; send(); };
+          reader.onerror = function () { toast("Could not read the screenshot file."); };
+          reader.readAsDataURL(file);
+        } else { send(); }
       });
-      content.querySelectorAll("[data-toggle-student]").forEach(function (b) {
-        b.addEventListener("click", function () {
-          var id = b.getAttribute("data-toggle-student");
-          var next = b.getAttribute("data-status") === "Active" ? "Inactive" : "Active";
-          api("/api/admin/students/" + id, { method: "PATCH", body: { status: next } }).then(function () { toast("Student access " + next.toLowerCase() + "."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+      // Password eye toggle — the password is visible while the admin sets it.
+      $("admPassEye").addEventListener("click", function () {
+        var f = $("admPass");
+        var show = f.type === "password";
+        f.type = show ? "text" : "password";
+        this.textContent = show ? "🙈" : "👁";
+        this.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      });
+      content.querySelectorAll("[data-student-switch]").forEach(function (sw) {
+        sw.addEventListener("change", function () {
+          var id = sw.getAttribute("data-student-switch");
+          var next = sw.checked ? "Active" : "Inactive";
+          api("/api/admin/students/" + id, { method: "PATCH", body: { status: next } }).then(function () { toast("Student access " + next.toLowerCase() + "."); renderAdmin(); }).catch(function (err) { toast(err.message); renderAdmin(); });
         });
       });
       content.querySelectorAll("[data-del-student]").forEach(function (b) {
@@ -1627,7 +1909,7 @@
         });
       });
       $("exportStudentsCsv").addEventListener("click", function () {
-        downloadCsv("students.csv", [["Name", "Username", "Email", "Course", "Status", "WhatsApp", "Joined"]].concat(students.map(function (s) { return [s.name, s.username, s.email || "", s.course || "", s.status, s.whatsapp || "", s.created_at || ""]; })));
+        downloadCsv("students.csv", [["Name", "Username", "Email", "Course", "Status", "WhatsApp", "Notes", "Fee", "Payment Method", "Screenshot", "Joined"]].concat(students.map(function (s) { return [s.name, s.username, s.email || "", s.course || "", s.status, s.whatsapp || "", s.notes || "", s.fee != null ? s.fee : "", s.payment_method || "", s.screenshot_url ? "Yes" : "No", s.created_at || ""]; })));
       });
       $("exportResultsCsv").addEventListener("click", function () {
         downloadCsv("results.csv", [["Student", "Username", "Test", "Score", "Total", "Date"]].concat(results.map(function (r) { return [r.student_name || "", r.username || "", r.test || r.title, r.score, r.total, r.taken_at || ""]; })));
@@ -1635,10 +1917,73 @@
       $("adminMockForm").addEventListener("submit", function (e) {
         e.preventDefault();
         var d = $("mockOpenDate").value;
-        api("/api/admin/settings", { method: "POST", body: { mock_open_date: d || null } }).then(function () { toast(d ? "Mock test will open on " + fmtDate(d) + "." : "Mock test is closed."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+        var maxAtt = parseInt($("mockMaxAtt").value, 10) || 1;
+        api("/api/admin/settings", { method: "POST", body: { mock_open_date: d || null, mock_max_attempts: maxAtt } }).then(function () { toast(d ? "Mock test will open on " + fmtDate(d) + " (" + maxAtt + " attempt" + (maxAtt > 1 ? "s" : "") + ")." : "Mock test is closed."); renderAdmin(); }).catch(function (err) { toast(err.message); });
       });
       $("mockClearDate").addEventListener("click", function () {
         api("/api/admin/settings", { method: "POST", body: { mock_open_date: null } }).then(function () { toast("Mock test is closed."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+      });
+      $("adminMockResetForm").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var sid = $("mockResetStudent").value;
+        var sel = $("mockResetStudent");
+        var label = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : "this student";
+        openConfirm("Reset the Full Mock Test attempt for <b>" + esc(label) + "</b>? They will be able to take the mock test again.", "Yes, Reset", function () {
+          api("/api/admin/mock/reset", { method: "POST", body: { student_id: sid } }).then(function (r) { toast("Mock attempt reset — " + (r.deleted_attempts || 0) + " attempt(s) and " + (r.deleted_results || 0) + " result(s) removed."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+        });
+      });
+      $("adminSubMockForm").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var title = $("smTitle").value.trim();
+        var count = parseInt($("smCount").value, 10) || 10;
+        var assigned = Array.prototype.slice.call($("smAssign").selectedOptions || []).map(function (o) { return o.value; });
+        if (!title) { toast("Title is required."); return; }
+        api("/api/admin/subject-mocks", { method: "POST", body: { title: title, subject_id: $("smSubject").value, question_count: count, open_date: $("smDate").value || null, max_attempts: parseInt($("smMaxAtt").value, 10) || 1, assigned_to: assigned } }).then(function () { toast("Subject mock test created."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+      });
+      content.querySelectorAll("[data-del-submock]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          openConfirm("Delete subject mock test <b>" + esc(b.getAttribute("data-title")) + "</b>? Attempts and results for it will also be deleted.", "Yes, Delete", function () {
+            api("/api/admin/subject-mocks/" + b.getAttribute("data-del-submock"), { method: "DELETE" }).then(function () { toast("Subject mock test deleted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+          });
+        });
+      });
+      // ---- Add Quiz builder: 2 question blocks to start, up to 20 ----
+      var cqCount = 0;
+      function cqBlock(n) {
+        return '<div class="quiz-block" data-qblock><b>Question ' + n + '</b>' +
+          '<input class="input" data-qtext placeholder="Question ' + n + ' *" />' +
+          '<input class="input" data-opt="0" placeholder="Option A *" /><input class="input" data-opt="1" placeholder="Option B *" />' +
+          '<input class="input" data-opt="2" placeholder="Option C *" /><input class="input" data-opt="3" placeholder="Option D *" />' +
+          '<label class="note">Correct answer <select class="input" data-qans style="max-width:120px; display:inline-block; margin-left:0.3rem;"><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select></label></div>';
+      }
+      function cqAddBlock() {
+        if (cqCount >= 20) { toast("A quiz can have up to 20 questions."); return; }
+        cqCount += 1;
+        $("cqQuestions").insertAdjacentHTML("beforeend", cqBlock(cqCount));
+      }
+      cqAddBlock(); cqAddBlock();
+      $("cqAddQ").addEventListener("click", cqAddBlock);
+      $("cqSubmit").addEventListener("click", function () {
+        var title = $("cqTitle").value.trim();
+        if (!title) { toast("Quiz title is required."); return; }
+        var questions = [];
+        var bad = null;
+        content.querySelectorAll("[data-qblock]").forEach(function (block, i) {
+          var q = block.querySelector("[data-qtext]").value.trim();
+          var opts = [0, 1, 2, 3].map(function (n) { return block.querySelector('[data-opt="' + n + '"]').value.trim(); });
+          var ans = parseInt(block.querySelector("[data-qans]").value, 10);
+          if (!q || opts.some(function (o) { return !o; })) { bad = i + 1; }
+          questions.push({ question: q, options: opts, answer: ans });
+        });
+        if (bad) { toast("Question " + bad + " is incomplete — every question needs text and 4 options."); return; }
+        api("/api/admin/quizzes", { method: "POST", body: { title: title, subject_id: $("cqSubject").value, questions: questions } }).then(function () { toast("Quiz created: " + title); renderAdmin(); }).catch(function (err) { toast(err.message); });
+      });
+      content.querySelectorAll("[data-del-quiz]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          openConfirm("Delete quiz <b>" + esc(b.getAttribute("data-title")) + "</b>? Attempts and results for it will also be deleted.", "Yes, Delete", function () {
+            api("/api/admin/quizzes/" + b.getAttribute("data-del-quiz"), { method: "DELETE" }).then(function () { toast("Quiz deleted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+          });
+        });
       });
       $("adminAssignForm").addEventListener("submit", function (e) {
         e.preventDefault();
