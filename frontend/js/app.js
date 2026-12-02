@@ -232,6 +232,7 @@
   $("logoutBtn").addEventListener("click", function () {
     setToken("");
     session = null;
+    resetSessionCaches();
     $("appView").classList.add("hidden");
     $("loginView").classList.remove("hidden");
     $("loginPassword").value = "";
@@ -251,6 +252,10 @@
   }
 
   function enterApp() {
+    // A new login in this tab must never see the previous user's data:
+    // attempts, results and schedule are cached per login, so clear them
+    // before any view loads (they refetch lazily with the new token).
+    resetSessionCaches();
     $("loginView").classList.add("hidden");
     $("appView").classList.remove("hidden");
     $("userName").textContent = session.name;
@@ -275,6 +280,16 @@
 
   // Lazy loaders — fetch once, cache, refresh on demand.
   var scheduleLoaded = false, attemptsLoaded = false, resultsLoaded = false;
+  // Per-student caches. They must be cleared whenever the logged-in user
+  // changes (login or logout in the same tab) — otherwise the next user
+  // sees the previous user's attempts, results and schedule (e.g. quizzes
+  // already marked "Attempted"). The next ensure* call refetches them.
+  function resetSessionCaches() {
+    scheduleLoaded = attemptsLoaded = resultsLoaded = false;
+    scheduleData = null;
+    attempts = {};
+    myResults = [];
+  }
   function ensureSchedule() {
     if (scheduleLoaded) return Promise.resolve(scheduleData);
     return apiOrNull("/api/schedule").then(function (r) { scheduleData = r; scheduleLoaded = true; return r; });
