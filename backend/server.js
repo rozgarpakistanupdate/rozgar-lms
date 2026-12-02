@@ -50,6 +50,24 @@ async function getWeeklyBank(subjectId) {
   return rows;
 }
 
+// ---------- password policy (new accounts / new passwords only) ----------
+// A password must be at least 8 characters with one capital letter, one
+// number and one special character (for example @). Existing accounts are
+// NOT changed — the rule only applies when a password is created or reset.
+function passwordIssues(pw) {
+  const issues = [];
+  if (!pw || pw.length < 8) issues.push("at least 8 characters");
+  if (!/[A-Z]/.test(pw || "")) issues.push("one capital letter (A-Z)");
+  if (!/[0-9]/.test(pw || "")) issues.push("one number (0-9)");
+  if (!/[^A-Za-z0-9]/.test(pw || "")) issues.push("one special character (for example @)");
+  return issues;
+}
+function passwordError(pw) {
+  const issues = passwordIssues(pw);
+  if (!issues.length) return null;
+  return "Password must have " + issues.join(", ") + ".";
+}
+
 // ---------- settings ----------
 // Key/value settings (e.g. mock_open_date). The table is created on first
 // boot if it is missing, so a fresh deploy works without a migration.
@@ -81,26 +99,42 @@ async function isTopicUnlocked(studentId, subjectId, topicIdx) {
   return !!done[+topicIdx] || !!done[+topicIdx - 1];
 }
 function lockError() {
-  return { error: "Pehle upar wala topic complete karo — complete the previous topic first." };
+  return { error: "Pehle upar wale lectures dekhein — complete the previous lecture first." };
 }
 
 // ---------- full mock test gating ----------
 // The Full Mock Test stays closed until the admin sets an opening date
-// (settings key mock_open_date, 'YYYY-MM-DD'; no row = closed), and each
-// student gets exactly one attempt.
+// (settings key mock_open_date, 'YYYY-MM-DD'; no row = closed). How many
+// times a student may take it is the mock_max_attempts setting (default 1,
+// admin may set 2 or 3). Attempts are counted from quiz_attempts
+// (attempt_count); resetting a student deletes that row + their mock result.
+async function mockMaxAttempts() {
+  const raw = await getSetting("mock_max_attempts");
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) ? Math.min(3, Math.max(1, n)) : 1;
+}
+async function mockAttemptsUsed(studentId) {
+  if (!studentId) return 0;
+  const prev = await db.query(
+    "SELECT attempt_count FROM quiz_attempts WHERE student_id = $1 AND quiz_key = 'mock:full' LIMIT 1",
+    [studentId]
+  );
+  if (!prev.rows.length) return 0;
+  return Math.max(1, +prev.rows[0].attempt_count || 1);
+}
 async function mockStatus(studentId) {
   const openDate = await getSetting("mock_open_date");
-  let attempted = false;
-  if (studentId) {
-    const prev = await db.query(
-      "SELECT id FROM quiz_attempts WHERE student_id = $1 AND quiz_key = 'mock:full' LIMIT 1",
-      [studentId]
-    );
-    attempted = prev.rows.length > 0;
-  }
+  const maxAttempts = await mockMaxAttempts();
+  const attemptsUsed = await mockAttemptsUsed(studentId);
   const today = new Date().toISOString().slice(0, 10);
   const isOpen = !!openDate && openDate <= today;
-  return { open_date: openDate, is_open: isOpen, attempted };
+  return {
+    open_date: openDate,
+    is_open: isOpen,
+    attempted: attemptsUsed >= maxAttempts,
+    attempts_used: attemptsUsed,
+    max_attempts: maxAttempts,
+  };
 }
 
 // ---------- public ----------
@@ -132,8 +166,9 @@ app.post("/api/auth/register", async (req, res) => {
     if (/\s/.test(username)) {
       return res.status(400).json({ error: "Username cannot contain spaces." });
     }
-    if (password.length < 6) {
-      return res.status(400).json({ error: "Password must be at least 6 characters." });
+    const pwErr = passwordError(password);
+    if (pwErr) {
+      return res.status(400).json({ error: pwErr });
     }
     const taken = await db.query(
       "SELECT id FROM students WHERE lower(username) = lower($1) OR ($2 <> '' AND email IS NOT NULL AND email <> '' AND lower(email) = lower($2)) LIMIT 1",
@@ -185,7 +220,17 @@ app.get("/api/courses", async (req, res) => {
 
 app.get("/api/socials", async (req, res) => {
   const { rows } = await db.query("SELECT label, url FROM socials ORDER BY sort");
-  res.json(rows);
+  // A stable key per link (the frontend matches on it). All four links are
+  // verified live profiles of @rozgarpakistanupdate.
+  res.json(rows.map((r) => {
+    const l = (r.label || "").toLowerCase();
+    const key = l.includes("whatsapp") ? "whatsapp"
+      : l.includes("facebook") ? "facebook"
+      : l.includes("instagram") ? "instagram"
+      : l.includes("tiktok") ? "tiktok"
+      : l.replace(/[^a-z0-9]+/g, "");
+    return { label: r.label, url: r.url, key };
+  }));
 });
 
 app.get("/api/announcements", async (req, res) => {
@@ -205,24 +250,57 @@ app.get("/api/settings/mock", authRequired, async (req, res) => {
   res.json(await mockStatus(req.user.id));
 });
 
-// Admin: read / set the Full Mock Test opening date. An empty date clears it
-// and the mock test stays closed until a date is set.
+// Admin: read / set the Full Mock Test opening date and max attempts.
+// An empty date clears it and the mock test stays closed until a date is set.
 app.get("/api/admin/settings", authRequired, adminRequired, async (req, res) => {
-  res.json({ mock_open_date: await getSetting("mock_open_date") });
+  res.json({
+    mock_open_date: await getSetting("mock_open_date"),
+    mock_max_attempts: await mockMaxAttempts(),
+  });
 });
 
 app.post("/api/admin/settings", authRequired, adminRequired, async (req, res) => {
-  const { mock_open_date } = req.body || {};
+  const { mock_open_date, mock_max_attempts } = req.body || {};
   const val =
     mock_open_date && /^\d{4}-\d{2}-\d{2}$/.test(mock_open_date) ? mock_open_date : null;
   if (mock_open_date && !val) {
     return res.status(400).json({ error: "Date must be YYYY-MM-DD." });
   }
+  let maxAttempts = await mockMaxAttempts();
+  if (mock_max_attempts != null && mock_max_attempts !== "") {
+    const n = parseInt(mock_max_attempts, 10);
+    if (!Number.isFinite(n) || n < 1 || n > 3) {
+      return res.status(400).json({ error: "Max attempts must be 1, 2 or 3." });
+    }
+    maxAttempts = n;
+  }
   await db.query(
     "INSERT INTO settings (key, value) VALUES ('mock_open_date', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
     [val]
   );
-  res.json({ mock_open_date: val });
+  await db.query(
+    "INSERT INTO settings (key, value) VALUES ('mock_max_attempts', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+    [String(maxAttempts)]
+  );
+  res.json({ mock_open_date: val, mock_max_attempts: maxAttempts });
+});
+
+// Admin: reset one student's Full Mock Test attempt (their attempt row and
+// their mock result are deleted, so they can take it again).
+app.post("/api/admin/mock/reset", authRequired, adminRequired, async (req, res) => {
+  const { student_id } = req.body || {};
+  if (!student_id) return res.status(400).json({ error: "student_id is required." });
+  const target = await db.query("SELECT id, name FROM students WHERE id = $1", [student_id]);
+  if (!target.rows.length) return res.status(404).json({ error: "Student not found." });
+  const att = await db.query(
+    "DELETE FROM quiz_attempts WHERE student_id = $1 AND quiz_key = 'mock:full'",
+    [student_id]
+  );
+  const resDel = await db.query(
+    "DELETE FROM results WHERE student_id = $1 AND kind = 'mock'",
+    [student_id]
+  );
+  res.json({ ok: true, student: target.rows[0].name, attempts_deleted: att.rowCount || 0, results_deleted: resDel.rowCount || 0 });
 });
 
 // ---------- student (logged in) ----------
@@ -363,11 +441,16 @@ app.get("/api/quizzes/asf-mock", authRequired, async (req, res) => {
 });
 
 // Full mock test: 10 questions from each of the 5 subjects = 50 MCQs, 30 minutes.
-// Closed until the admin sets an opening date, and one attempt only.
+// Closed until the admin sets an opening date, and each student gets
+// mock_max_attempts attempts (default 1).
 app.get("/api/mock", authRequired, async (req, res) => {
   const status = await mockStatus(req.user.id);
   if (status.attempted) {
-    return res.status(400).json({ error: "You have already attempted the Full Mock Test. One attempt only." });
+    return res.status(400).json({
+      error:
+        "You have used all " + status.max_attempts + " attempt" +
+        (status.max_attempts > 1 ? "s" : "") + " of the Full Mock Test.",
+    });
   }
   if (!status.is_open) {
     return res.status(403).json({
@@ -384,15 +467,213 @@ app.get("/api/mock", authRequired, async (req, res) => {
   res.json({ title: "Full Mock Test — ASF written test pattern", time_minutes: 30, questions });
 });
 
-// Submit a finished quiz/mock. The server scores it from the database and
-// returns the score + full review (correct answers + explanations).
+// ---------- per-subject mock tests (admin-created) ----------
+// A subject mock has its own title, question count (from that subject's
+// bank), open date and max attempts, and can go to all students or only
+// specific ones (assigned_to = array of student ids; empty = everyone).
+function mockVisibleTo(mock, studentId) {
+  const list = mock.assigned_to || [];
+  return !list.length || list.includes(studentId);
+}
+function mockIsOpen(mock) {
+  if (!mock.open_date) return true; // no date = open at once
+  const today = new Date().toISOString().slice(0, 10);
+  return mock.open_date <= today;
+}
+
+app.get("/api/subject-mocks", authRequired, async (req, res) => {
+  const { rows } = await db.query("SELECT * FROM subject_mocks ORDER BY created_at DESC");
+  const mine = rows.filter((m) => mockVisibleTo(m, req.user.id));
+  const out = [];
+  for (const m of mine) {
+    const att = await db.query(
+      "SELECT attempt_count FROM quiz_attempts WHERE student_id = $1 AND quiz_key = $2 LIMIT 1",
+      [req.user.id, "submock:" + m.id]
+    );
+    const used = att.rows.length ? Math.max(1, +att.rows[0].attempt_count || 1) : 0;
+    out.push({
+      id: m.id, subject_id: m.subject_id, title: m.title,
+      question_count: m.question_count, open_date: m.open_date,
+      max_attempts: m.max_attempts, is_open: mockIsOpen(m),
+      attempts_used: used,
+    });
+  }
+  res.json(out);
+});
+
+app.get("/api/subject-mocks/:id/questions", authRequired, async (req, res) => {
+  const { rows } = await db.query("SELECT * FROM subject_mocks WHERE id = $1", [req.params.id]);
+  if (!rows.length) return res.status(404).json({ error: "Mock test not found." });
+  const m = rows[0];
+  if (!mockVisibleTo(m, req.user.id)) {
+    return res.status(403).json({ error: "This mock test is not assigned to you." });
+  }
+  if (!mockIsOpen(m)) {
+    return res.status(403).json({ error: "This mock test opens on " + m.open_date + "." });
+  }
+  const att = await db.query(
+    "SELECT attempt_count FROM quiz_attempts WHERE student_id = $1 AND quiz_key = $2 LIMIT 1",
+    [req.user.id, "submock:" + m.id]
+  );
+  const used = att.rows.length ? Math.max(1, +att.rows[0].attempt_count || 1) : 0;
+  if (used >= (+m.max_attempts || 1)) {
+    return res.status(400).json({ error: "You have used all " + m.max_attempts + " attempt" + (m.max_attempts > 1 ? "s" : "") + " of this mock test." });
+  }
+  let bank = await getWeeklyBank(m.subject_id);
+  if (!bank.length) {
+    const lec = await db.query(
+      "SELECT * FROM questions WHERE subject_id = $1 AND kind = 'lecture' ORDER BY topic_idx, sort",
+      [m.subject_id]
+    );
+    bank = lec.rows;
+  }
+  if (!bank.length) return res.status(404).json({ error: "No questions for this subject yet." });
+  const qs = stripAnswers(bank.slice(0, Math.max(1, +m.question_count || bank.length)));
+  res.json({ title: m.title, time_minutes: qs.length, questions: qs });
+});
+
+app.get("/api/admin/subject-mocks", authRequired, adminRequired, async (req, res) => {
+  const { rows } = await db.query("SELECT * FROM subject_mocks ORDER BY created_at DESC");
+  for (const m of rows) {
+    const c = await db.query(
+      "SELECT COUNT(DISTINCT student_id) AS c FROM quiz_attempts WHERE quiz_key = $1",
+      ["submock:" + m.id]
+    );
+    m.students_attempted = +c.rows[0].c || 0;
+  }
+  res.json(rows);
+});
+
+app.post("/api/admin/subject-mocks", authRequired, adminRequired, async (req, res) => {
+  const { subject_id, title, question_count, open_date, max_attempts, assigned_to } = req.body || {};
+  if (!subject_id || !title) {
+    return res.status(400).json({ error: "Subject and title are required." });
+  }
+  const n = parseInt(question_count, 10);
+  if (!Number.isFinite(n) || n < 1 || n > 200) {
+    return res.status(400).json({ error: "Question count must be between 1 and 200." });
+  }
+  const max = parseInt(max_attempts, 10);
+  if (max_attempts != null && max_attempts !== "" && (!Number.isFinite(max) || max < 1 || max > 3)) {
+    return res.status(400).json({ error: "Max attempts must be 1, 2 or 3." });
+  }
+  const date = open_date && /^\d{4}-\d{2}-\d{2}$/.test(open_date) ? open_date : null;
+  if (open_date && !date) return res.status(400).json({ error: "Date must be YYYY-MM-DD." });
+  const assigned = Array.isArray(assigned_to) ? assigned_to.filter(Boolean) : [];
+  try {
+    const { rows } = await db.query(
+      `INSERT INTO subject_mocks (subject_id, title, question_count, open_date, max_attempts, assigned_to)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb) RETURNING *`,
+      [subject_id, title.trim(), n, date, Number.isFinite(max) ? max : 1, JSON.stringify(assigned)]
+    );
+    res.status(201).json(rows[0]);
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: "Could not create the mock test. Check the subject." });
+  }
+});
+
+app.delete("/api/admin/subject-mocks/:id", authRequired, adminRequired, async (req, res) => {
+  const key = "submock:" + req.params.id;
+  await db.query("DELETE FROM quiz_attempts WHERE quiz_key = $1", [key]);
+  await db.query("DELETE FROM results WHERE kind = 'submock' AND quiz_key = $1", [key]);
+  await db.query("DELETE FROM subject_mocks WHERE id = $1", [req.params.id]);
+  res.json({ ok: true });
+});
+
+// ---------- admin-created MCQ quizzes (Add Quiz) ----------
+// Questions live in the questions table (kind='lecture', custom_quiz_id set),
+// so the normal quiz engine, scoring and review work unchanged.
+app.get("/api/admin/quizzes", authRequired, adminRequired, async (req, res) => {
+  const { rows } = await db.query(
+    `SELECT q.id, q.subject_id, q.title, q.created_at,
+            (SELECT COUNT(*) FROM questions WHERE custom_quiz_id = q.id) AS question_count
+     FROM custom_quizzes q ORDER BY q.created_at DESC`
+  );
+  res.json(rows);
+});
+
+app.post("/api/admin/quizzes", authRequired, adminRequired, async (req, res) => {
+  const { subject, title, questions } = req.body || {};
+  if (!subject || !title) return res.status(400).json({ error: "Subject and title are required." });
+  if (!Array.isArray(questions) || !questions.length || questions.length > 20) {
+    return res.status(400).json({ error: "Add between 1 and 20 questions." });
+  }
+  for (let i = 0; i < questions.length; i++) {
+    const q = questions[i] || {};
+    if (!q.question || !Array.isArray(q.options) || q.options.length !== 4 || q.options.some((o) => !String(o || "").trim())) {
+      return res.status(400).json({ error: "Question " + (i + 1) + " needs a question and 4 options." });
+    }
+    if (!Number.isInteger(q.answer) || q.answer < 0 || q.answer > 3) {
+      return res.status(400).json({ error: "Question " + (i + 1) + " needs a correct answer (A–D)." });
+    }
+  }
+  try {
+    const { rows } = await db.query(
+      "INSERT INTO custom_quizzes (subject_id, title) VALUES ($1, $2) RETURNING *",
+      [subject, title.trim()]
+    );
+    const quiz = rows[0];
+    for (let i = 0; i < questions.length; i++) {
+      const q = questions[i];
+      await db.query(
+        `INSERT INTO questions (subject_id, topic_id, topic_idx, kind, sort, question, options, answer, explanation, explanation_ru, custom_quiz_id)
+         VALUES ($1, NULL, NULL, 'lecture', $2, $3, $4::jsonb, $5, NULL, NULL, $6)`,
+        [subject, i, q.question.trim(), JSON.stringify(q.options.map((o) => String(o).trim())), q.answer, quiz.id]
+      );
+    }
+    res.status(201).json({ id: quiz.id, subject_id: quiz.subject_id, title: quiz.title, question_count: questions.length });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not create the quiz." });
+  }
+});
+
+app.delete("/api/admin/quizzes/:id", authRequired, adminRequired, async (req, res) => {
+  await db.query("DELETE FROM questions WHERE custom_quiz_id = $1", [req.params.id]);
+  await db.query("DELETE FROM custom_quizzes WHERE id = $1", [req.params.id]);
+  res.json({ ok: true });
+});
+
+app.get("/api/quizzes/custom-list", authRequired, async (req, res) => {
+  const subject = req.query.subject;
+  if (!subject) return res.status(400).json({ error: "subject is required." });
+  const { rows } = await db.query(
+    `SELECT q.id, q.subject_id, q.title,
+            (SELECT COUNT(*) FROM questions WHERE custom_quiz_id = q.id) AS question_count
+     FROM custom_quizzes q WHERE q.subject_id = $1 ORDER BY q.created_at DESC`,
+    [subject]
+  );
+  for (const q of rows) {
+    const att = await db.query(
+      "SELECT score, total FROM quiz_attempts WHERE student_id = $1 AND quiz_key = $2 LIMIT 1",
+      [req.user.id, "custom:" + q.id]
+    );
+    q.attempted = att.rows.length ? att.rows[0] : null;
+  }
+  res.json(rows);
+});
+
+app.get("/api/quizzes/custom", authRequired, async (req, res) => {
+  const quizId = req.query.quiz;
+  if (!quizId) return res.status(400).json({ error: "quiz is required." });
+  const { rows: qz } = await db.query("SELECT * FROM custom_quizzes WHERE id = $1", [quizId]);
+  if (!qz.length) return res.status(404).json({ error: "Quiz not found." });
+  const { rows } = await db.query(
+    "SELECT * FROM questions WHERE custom_quiz_id = $1 ORDER BY sort",
+    [quizId]
+  );
+  if (!rows.length) return res.status(404).json({ error: "This quiz has no questions yet." });
+  res.json({ title: qz[0].title, time_minutes: rows.length, questions: stripAnswers(rows) });
+});
 app.post("/api/results", authRequired, async (req, res) => {
   try {
     const { kind, subject, title, quiz_key, question_ids, answers } = req.body || {};
     if (!question_ids || !Array.isArray(question_ids) || !question_ids.length) {
       return res.status(400).json({ error: "No questions submitted." });
     }
-    // One attempt only for lecture quizzes.
+    // Attempts: lecture/custom quizzes are one attempt only. The Full Mock
+    // Test and per-subject mocks allow up to their configured max attempts.
     if (quiz_key) {
       // A locked topic cannot be submitted even by calling the API directly.
       let lockCheck = null;
@@ -405,12 +686,31 @@ app.post("/api/results", authRequired, async (req, res) => {
       if (lockCheck && !(await isTopicUnlocked(req.user.id, lockCheck.subject, lockCheck.topic))) {
         return res.status(403).json(lockError());
       }
-      const prev = await db.query(
-        "SELECT id FROM quiz_attempts WHERE student_id = $1 AND quiz_key = $2 LIMIT 1",
-        [req.user.id, quiz_key]
-      );
-      if (prev.rows.length) {
-        return res.status(400).json({ error: "You have already attempted this lecture quiz. Each lecture quiz can be attempted only once." });
+      if (quiz_key === "mock:full") {
+        const st = await mockStatus(req.user.id);
+        if (st.attempts_used >= st.max_attempts) {
+          return res.status(400).json({ error: "You have used all " + st.max_attempts + " attempt" + (st.max_attempts > 1 ? "s" : "") + " of the Full Mock Test." });
+        }
+      } else if (quiz_key.startsWith("submock:")) {
+        const mockId = quiz_key.slice("submock:".length);
+        const m = await db.query("SELECT max_attempts FROM subject_mocks WHERE id = $1", [mockId]);
+        const max = m.rows.length ? (+m.rows[0].max_attempts || 1) : 1;
+        const cnt = await db.query(
+          "SELECT attempt_count FROM quiz_attempts WHERE student_id = $1 AND quiz_key = $2 LIMIT 1",
+          [req.user.id, quiz_key]
+        );
+        const used = cnt.rows.length ? Math.max(1, +cnt.rows[0].attempt_count || 1) : 0;
+        if (used >= max) {
+          return res.status(400).json({ error: "You have used all " + max + " attempt" + (max > 1 ? "s" : "") + " of this mock test." });
+        }
+      } else {
+        const prev = await db.query(
+          "SELECT id FROM quiz_attempts WHERE student_id = $1 AND quiz_key = $2 LIMIT 1",
+          [req.user.id, quiz_key]
+        );
+        if (prev.rows.length) {
+          return res.status(400).json({ error: "You have already attempted this quiz. Each quiz can be attempted only once." });
+        }
       }
     }
     const { rows: qs } = await db.query(
@@ -441,13 +741,19 @@ app.post("/api/results", authRequired, async (req, res) => {
     const total = question_ids.length;
     const percentage = Math.round((score / total) * 100);
     const { rows: saved } = await db.query(
-      `INSERT INTO results (student_id, kind, subject, title, score, total, percentage, answers)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb) RETURNING id, taken_at`,
-      [req.user.id, kind || "quiz", subject || null, title || "Quiz", score, total, percentage, JSON.stringify(review)]
+      `INSERT INTO results (student_id, kind, subject, title, score, total, percentage, answers, quiz_key)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9) RETURNING id, taken_at`,
+      [req.user.id, kind || "quiz", subject || null, title || "Quiz", score, total, percentage, JSON.stringify(review), quiz_key || null]
     );
     if (quiz_key) {
+      // One row per (student, quiz): a repeat mock attempt updates the row
+      // and bumps attempt_count instead of failing on the unique key.
       await db.query(
-        "INSERT INTO quiz_attempts (student_id, quiz_key, score, total) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+        `INSERT INTO quiz_attempts (student_id, quiz_key, score, total, attempt_count)
+         VALUES ($1, $2, $3, $4, 1)
+         ON CONFLICT (student_id, quiz_key) DO UPDATE SET
+           score = EXCLUDED.score, total = EXCLUDED.total, taken_at = now(),
+           attempt_count = COALESCE(quiz_attempts.attempt_count, 1) + 1`,
         [req.user.id, quiz_key, score, total]
       );
     }
@@ -474,11 +780,14 @@ app.get("/api/results/mine", authRequired, async (req, res) => {
 });
 
 app.get("/api/leaderboard", authRequired, async (req, res) => {
+  // The admin account never appears on the leaderboard — students only.
+  // (Admin-facing results live in /api/admin/results, which is unfiltered.)
   const { rows } = await db.query(
     `SELECT r.id, r.student_id, s.name AS student_name, s.username AS username, r.kind, r.subject, r.title AS test,
             r.score, r.total, r.percentage, r.taken_at,
             RANK() OVER (ORDER BY r.percentage DESC, r.score DESC, r.taken_at ASC) AS rank
      FROM results r JOIN students s ON s.id = r.student_id
+     WHERE s.role <> 'admin'
      ORDER BY r.percentage DESC, r.score DESC, r.taken_at ASC
      LIMIT 200`
   );
@@ -512,7 +821,7 @@ app.post("/api/progress", authRequired, async (req, res) => {
 // Lecture-quiz attempts already used (so the frontend can show "Attempted").
 app.get("/api/attempts", authRequired, async (req, res) => {
   const { rows } = await db.query(
-    "SELECT quiz_key, score, total, taken_at FROM quiz_attempts WHERE student_id = $1 ORDER BY taken_at DESC",
+    "SELECT quiz_key, score, total, attempt_count, taken_at FROM quiz_attempts WHERE student_id = $1 ORDER BY taken_at DESC",
     [req.user.id]
   );
   res.json(rows);
@@ -549,7 +858,7 @@ app.get("/api/handouts/topic", authRequired, async (req, res) => {
 // ---------- admin ----------
 app.get("/api/admin/students", authRequired, adminRequired, async (req, res) => {
   const { rows } = await db.query(
-    `SELECT id, name, username, email, role, course, status, whatsapp, notes, fee, pay_date, screenshot_url, joined, created_at
+    `SELECT id, name, username, email, role, course, status, whatsapp, notes, fee, pay_date, payment_method, screenshot_url, joined, created_at
      FROM students ORDER BY created_at DESC`
   );
   res.json(rows);
@@ -557,12 +866,16 @@ app.get("/api/admin/students", authRequired, adminRequired, async (req, res) => 
 
 app.post("/api/admin/students", authRequired, adminRequired, async (req, res) => {
   try {
-    const { name, username, email, whatsapp, course, password, notes, fee, pay_date, screenshot } = req.body || {};
+    const { name, username, email, whatsapp, course, password, notes, fee, pay_date, payment_method, screenshot } = req.body || {};
     if (!name || !username || !password) {
       return res.status(400).json({ error: "Name, username and password are required." });
     }
     if (/\s/.test(username)) {
       return res.status(400).json({ error: "Username cannot contain spaces." });
+    }
+    const pwErr = passwordError(password);
+    if (pwErr) {
+      return res.status(400).json({ error: pwErr });
     }
     const taken = await db.query(
       "SELECT id FROM students WHERE lower(username) = lower($1) OR ($2 <> '' AND email IS NOT NULL AND email <> '' AND lower(email) = lower($2)) LIMIT 1",
@@ -578,9 +891,9 @@ app.post("/api/admin/students", authRequired, adminRequired, async (req, res) =>
     }
     const hash = await hashPassword(password);
     const { rows } = await db.query(
-      `INSERT INTO students (name, username, email, password_hash, role, course, status, whatsapp, notes, fee, pay_date, screenshot_url, joined)
-       VALUES ($1, $2, $3, $4, 'student', $5, 'Active', $6, $7, $8, $9, $10, CURRENT_DATE) RETURNING *`,
-      [name.trim(), username.trim(), (email || "").trim(), hash, course || "asf", (whatsapp || "").trim(), (notes || "").trim(), fee != null ? +fee : 1000, pay_date || null, screenshotUrl]
+      `INSERT INTO students (name, username, email, password_hash, role, course, status, whatsapp, notes, fee, pay_date, payment_method, screenshot_url, joined)
+       VALUES ($1, $2, $3, $4, 'student', $5, 'Active', $6, $7, $8, $9, $10, $11, CURRENT_DATE) RETURNING *`,
+      [name.trim(), username.trim(), (email || "").trim(), hash, course || "asf", (whatsapp || "").trim(), (notes || "").trim(), fee != null ? +fee : 1000, pay_date || null, (payment_method || "").trim() || null, screenshotUrl]
     );
     res.status(201).json(publicUser(rows[0]));
   } catch (e) {
@@ -589,13 +902,23 @@ app.post("/api/admin/students", authRequired, adminRequired, async (req, res) =>
   }
 });
 
-// Enable / disable a student's access (login stops immediately when off).
+// Enable / disable a student's access (login stops immediately when off),
+// and optionally set their payment method. Accepts { active: true/false }
+// or { status: "Active"/"Inactive" } — the admin panel sends status.
 app.patch("/api/admin/students/:id", authRequired, adminRequired, async (req, res) => {
-  const { active } = req.body || {};
-  const status = active === false || active === "false" ? "Inactive" : "Active";
+  const { active, status, payment_method } = req.body || {};
+  let nextStatus = null;
+  if (typeof status === "string" && (status === "Active" || status === "Inactive")) nextStatus = status;
+  else if (active !== undefined) nextStatus = active === false || active === "false" ? "Inactive" : "Active";
+  const sets = [];
+  const params = [];
+  if (nextStatus) { params.push(nextStatus); sets.push("status = $" + params.length); }
+  if (typeof payment_method === "string") { params.push(payment_method.trim() || null); sets.push("payment_method = $" + params.length); }
+  if (!sets.length) return res.status(400).json({ error: "Nothing to update." });
+  params.push(req.params.id);
   const { rows } = await db.query(
-    "UPDATE students SET status = $1 WHERE id = $2 RETURNING *",
-    [status, req.params.id]
+    "UPDATE students SET " + sets.join(", ") + " WHERE id = $" + params.length + " RETURNING *",
+    params
   );
   if (!rows.length) return res.status(404).json({ error: "Student not found." });
   res.json(publicUser(rows[0]));
