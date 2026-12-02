@@ -32,6 +32,113 @@ All three services have a free tier. No paid plan is needed.
 - My Results, Leaderboard, Fee & Admission page (Rs 1,000 — kept exactly as in the live LMS), Admin Panel (add student, on/off access)
 - Lecture Schedule: ASF Act first (7–20 Dec 2026), then one subject per week, Sunday mock tests
 
+## Updates — 2 December 2026 (admin + student walkthrough feedback round)
+
+Implemented from the user's full admin + student walkthrough on 2 December.
+Local only — not deployed yet. No seeded content was changed; no existing
+account password was changed; subject order and the Rs 1,000 fee text are
+unchanged; the Full Mock Test is still closed by default with no opening date
+set (the user has not given one).
+
+- **Lecture-play bug — ROOT CAUSE FOUND AND FIXED.** After Lecture 1 was
+  watched, Lectures 2 and 3 would not open (tap flashed blue, nothing
+  happened). Cause: in `frontend/index.html` the `<b id="modalLectureTitle">`
+  element sat *inside* `<div class="player">`. `openVideo()` first set the
+  title text, then replaced `player.innerHTML` with the YouTube iframe —
+  destroying the title element. `closeVideo()` cleared `player.innerHTML`,
+  so the element never came back; the second `openVideo()` threw
+  `TypeError: Cannot set properties of null (setting 'textContent')` before
+  the modal could open. Fix: the title moved to a modal-body `<h3>`,
+  `openVideo` null-guards the title set, and a duplicate `data-lecture`
+  attribute on the lecture thumbnail button (which fired `openVideo` twice
+  per click) was removed. Reproduced in jsdom before the fix (exact
+  TypeError) and verified 7/7 after it.
+- **Lock message** is now "Pehle upar wale lectures dekhein", with numbering
+  and a date-aware variant where a real schedule date exists in the DB
+  (e.g. "Lecture 2 — 8 December pehle complete karein"). No dates invented.
+- **Handout locks**: English, General Knowledge, Mathematics and Islamiat
+  handouts stay locked while that subject has no lecture with a video URL —
+  message "Lectures upload hone ke baad handouts khulenge". ASF Act handouts
+  stay open. Applies in the subject Handouts tab and in Handouts/Downloads.
+- **Quiz Finish button**: a visible gold Finish button during every quiz
+  opens the review-before-submit screen, then Submit shows the result
+  screen. Quizzes opened from the Video Lectures tab return to the lectures
+  tab on finish/leave; from the Quizzes list they return to the quizzes
+  list (`quizReturnFor` threads the source through every start function).
+  Quizzes intro shortened to exactly "One quiz for every lecture. One
+  attempt only."
+- **Full Mock Test**: admin can set max attempts (1/2/3, default 1) next to
+  the opening-date card (`POST /api/admin/settings` now accepts
+  `mock_max_attempts`); attempts are counted from `quiz_attempts`.
+  Admin can reset one student's mock attempt from the Admin Panel
+  (`POST /api/admin/mock/reset` — deletes the attempt row + mock result).
+- **Per-subject mock tests**: admin creates a mock for one subject (title,
+  subject, question count from that subject's bank, open date, max attempts)
+  and assigns it to specific students (multi-select) or all students
+  (`subject_mocks` table, `assigned_to` jsonb). Students see their assigned
+  mocks under the subject's Quizzes and on the Full Mock Test page. Question
+  fetch uses the weekly bank, falling back to lecture MCQs for ASF (which
+  has no weekly bank). Attempt limits are enforced per mock.
+- **Add Quiz** (Admin Panel): create an MCQ quiz (subject, title, 1–20
+  questions with 4 options + correct answer A–D, one attempt). Questions
+  live in the `questions` table (`custom_quiz_id`), so the normal quiz
+  engine, scoring and review screen work unchanged. Listed in that
+  subject's Quizzes with Attempted state.
+- **Leaderboard / results**: student-facing leaderboard excludes the admin
+  account (`WHERE s.role <> 'admin'`); admin-facing results still show
+  everyone. Top 3 ranks are highlighted gold/silver/bronze with bigger
+  names. Admin Panel Results lists every student's attempts including mock.
+- **Contact Admin FIXED**: the button used to open the Instructions tab —
+  it now opens a real Contact view (WhatsApp channel button + all socials
+  as real links). All four links were verified live on 2 December:
+  WhatsApp channel, Facebook, Instagram and TikTok
+  (@rozgarpakistanupdate). The `/api/socials` endpoint now returns a `key`
+  per link. Also fixed a latent bug: the Admin Panel mock-date card read
+  `open_date` while the API returns `mock_open_date`, so a saved date never
+  showed again after re-render.
+- **Add Student**: image/payment-screenshot upload wired to the backend
+  (base64 data URI, under 3 MB, stored as `screenshot_url`); notes field
+  saves and shows; Students list shows every saved field (name, username,
+  email, WhatsApp, course, notes, fee + payment method, screenshot
+  thumbnail, status). No password is stored or shown in the list. Active
+  on/off is now a real switch — this also fixes a real bug where the old
+  Disable button sent `{status}` but the backend only read `{active}`, so
+  disabling never worked. **Password policy** (frontend AND backend,
+  400 on weak): minimum 8 characters, one capital letter, one number, one
+  special character — the error message lists each unmet rule; eye toggle
+  shows the password while the admin sets it. Applies to new/changed
+  passwords only. Registration enforces the same policy.
+- **Design**: dashboard batch announcement renders as a numbered list
+  (ASF Act first). Subject cards have a visual band — ASF Act uses the real
+  `assets/asf.jpg`, other subjects use a clean gradient tile (never a
+  stretched photo); ASF Act stays highlighted as the current subject.
+  Subject Overview tab has a banner image (same rule). Account Book shows
+  Payment Method on the fee card (`payment_method`, editable by admin when
+  marking fee paid / in Add Student).
+- **Mobile**: tables (schedule, results, leaderboard, students) scroll
+  inside `.table-wrap` instead of overflowing; `overflow-x: clip` on the
+  page; 360px media query (content padding, quiz cards, lecture rows,
+  table font/padding, full-width big buttons). Sidebar navigation on mobile
+  was already a slide-in drawer.
+- **Deploy note — run on live Supabase before/after deploy**: new
+  statements in `supabase/schema.sql` — tables `subject_mocks` and
+  `custom_quizzes`, plus `questions.custom_quiz_id`,
+  `quiz_attempts.attempt_count`, `results.quiz_key`,
+  `students.payment_method`. The `settings` table is auto-created by the
+  backend, so no manual step is needed for `mock_max_attempts`.
+- **Verification (local, stubbed DB + jsdom)**: `node --check` passes on
+  all JS; backend boots with no DB and degrades gracefully; backend suite
+  `round2.test.js` 71/71 (password policy, admin create + list fields,
+  status toggle, leaderboard admin exclusion, mock reset + max attempts,
+  per-subject mock create/assign/attempt, full mock gate, custom quiz
+  create/take/one-attempt, locking, subject order, 5-query subject detail,
+  socials); DOM suite `dom-lecture-bug.test.js` 7/7 (lecture-play
+  regression); DOM suite `dom-round2.test.js` 36/36 (announcement list,
+  subject cards/banner, handout locks, quiz Finish + return-to-lectures,
+  leaderboard top-3 classes, contact navigation, fee payment method, mock
+  max-attempts text, admin panel cards/builder/eye toggle/switch, password
+  error). Test files live in `/tmp/rozgar-lms-tests/` (not in the repo).
+
 ## Updates — 1 December 2026 (student feedback round)
 
 Implemented from the user's detailed feedback. No seeded content was changed
