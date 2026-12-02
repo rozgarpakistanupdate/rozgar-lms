@@ -190,6 +190,7 @@ CREATE TABLE IF NOT EXISTS assignments (
   subject_id text REFERENCES subjects(id),
   course     text NOT NULL DEFAULT 'asf',
   detail     text,
+  start_date date,
   due_date   date,
   file_url   text,
   created_at timestamptz NOT NULL DEFAULT now()
