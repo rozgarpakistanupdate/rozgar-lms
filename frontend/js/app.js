@@ -1296,10 +1296,15 @@
   // "2026-12-20" -> "20 Dec 2026"
   function fmtDate(iso) {
     if (!iso) return "";
-    var p = iso.split("-");
+    // Postgres `date` columns arrive as full ISO timestamps
+    // ("2026-12-03T00:00:00.000Z") — strip the time part first, otherwise
+    // the day parses as NaN ("NaN Dec 2026", seen live 2 Dec 2026).
+    var p = String(iso).split("T")[0].split("-");
     if (p.length !== 3) return iso;
     var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    return (+p[2]) + " " + (months[+p[1] - 1] || "") + " " + p[0];
+    var day = parseInt(p[2], 10), mon = parseInt(p[1], 10);
+    if (isNaN(day) || isNaN(mon) || !months[mon - 1]) return iso;
+    return day + " " + months[mon - 1] + " " + p[0];
   }
   function renderMockIntro() {
     var content = $("content");
