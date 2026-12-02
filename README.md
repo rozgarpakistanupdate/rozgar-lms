@@ -109,7 +109,14 @@ SQL Editor.
   the details text. The Admin Panel now lists all assignments with a Delete
   button (existing `DELETE /api/admin/assignments/:id`). Also fixed: the old
   student assignment view ran `esc()` over the whole line, so the `<br>` tags
-  showed as literal text and values were double-escaped.
+  showed as literal text and values were double-escaped. **Date display bug,
+  found live 2 Dec 2026 after deploy:** dates showed as "NaN Dec 2026" —
+  Postgres `date` columns arrive as full ISO timestamps
+  ("2026-12-03T00:00:00.000Z") and `fmtDate` split the day as
+  "03T00:00:00.000Z". Fixed in `frontend/js/app.js`: `fmtDate` strips the
+  time part first and guards NaN (same fix also covers subject-mock open
+  dates, which are `date` columns too; the mock open date was never affected
+  because it is stored as text).
 - **Add Handout.** A laptop upload (PDF/image, under 3 MB, base64) is now
   offered next to the Drive-link field; either a file OR a link is required
   (enforced in the form and in `POST /api/admin/handouts`). The Admin Panel
