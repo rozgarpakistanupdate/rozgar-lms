@@ -1,7 +1,13 @@
 // Rozgar Pakistan Update LMS — service worker (PWA).
 // App shell is cached so the LMS opens fast and still loads offline;
 // API calls always go to the network so students always see fresh data.
-var CACHE = "rpu-lms-v1";
+// Cache name MUST change on every frontend deploy that changes the app
+// shell (js/app.js, css/style.css, …). The fetch handler serves the shell
+// cache-first, so a stale cache name would keep serving the old code
+// forever — that is what hid the 2 Dec 2026 delete fix from the live
+// retest (old app.js kept running after deploy). Bump the number, deploy,
+// and the new worker installs, caches fresh files and deletes this one.
+var CACHE = "rpu-lms-v2";
 var SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -46,8 +52,22 @@ self.addEventListener("fetch", function (e) {
   var url = new URL(e.request.url);
   // Never cache API traffic or non-GET requests.
   if (e.request.method !== "GET" || url.pathname.indexOf("/api/") === 0) return;
-  // App shell / static assets: cache first, fall back to network.
+  // App shell / static assets.
+  // The two JS files are the code itself: always try the network first so
+  // a deploy reaches students at once (a stale app.js once hid a fix from
+  // a live retest). On network failure fall back to the cached copy, so
+  // offline loads still work. Images/CSS stay cache-first.
   if (url.origin === self.location.origin) {
+    if (url.pathname === "/js/app.js" || url.pathname === "/js/config.js") {
+      e.respondWith(
+        fetch(e.request).then(function (res) {
+          var copy = res.clone();
+          caches.open(CACHE).then(function (cache) { cache.put(e.request, copy); });
+          return res;
+        }).catch(function () { return caches.match(e.request); })
+      );
+      return;
+    }
     e.respondWith(
       caches.match(e.request).then(function (hit) {
         return hit || fetch(e.request).then(function (res) {
