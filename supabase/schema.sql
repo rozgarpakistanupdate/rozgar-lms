@@ -202,6 +202,47 @@ CREATE TABLE IF NOT EXISTS settings (
   value text
 );
 
+-- ---------- Per-subject mock tests (admin-created) ----------
+-- One row per mock test the admin creates: which subject, how many questions
+-- (taken from that subject's question bank), the date it opens, how many
+-- attempts each student gets, and which students it is for (assigned_to =
+-- array of student ids; empty array = every student).
+CREATE TABLE IF NOT EXISTS subject_mocks (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  subject_id     text NOT NULL REFERENCES subjects(id),
+  title          text NOT NULL,
+  question_count integer NOT NULL DEFAULT 10,
+  open_date      date,
+  max_attempts   integer NOT NULL DEFAULT 1,
+  assigned_to    jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_at     timestamptz NOT NULL DEFAULT now()
+);
+
+-- ---------- Admin-created MCQ quizzes (Add Quiz) ----------
+-- The quiz itself; its questions live in the questions table with
+-- kind='lecture' and custom_quiz_id pointing here, so the normal quiz
+-- engine, scoring and review work unchanged.
+CREATE TABLE IF NOT EXISTS custom_quizzes (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  subject_id text NOT NULL REFERENCES subjects(id),
+  title      text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE questions ADD COLUMN IF NOT EXISTS custom_quiz_id uuid REFERENCES custom_quizzes(id) ON DELETE CASCADE;
+
+-- How many times a student has taken a mock test (Full Mock Test and
+-- per-subject mocks allow up to the admin-set max attempts). One row per
+-- (student, quiz); a repeat attempt updates the row and bumps the count.
+ALTER TABLE quiz_attempts ADD COLUMN IF NOT EXISTS attempt_count integer NOT NULL DEFAULT 1;
+
+-- Which quiz a result came from (used when the admin deletes a subject mock
+-- or resets a mock attempt, so only that mock's results are removed).
+ALTER TABLE results ADD COLUMN IF NOT EXISTS quiz_key text;
+
+-- How the student paid the fee (JazzCash / Easypaisa / Bank transfer / Cash),
+-- set by the admin; shown on the student's Account Book fee card.
+ALTER TABLE students ADD COLUMN IF NOT EXISTS payment_method text;
+
 -- ============================================================
 -- SEED DATA — exact content of the live LMS (v16)
 -- ============================================================
