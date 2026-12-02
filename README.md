@@ -76,6 +76,63 @@ DELETE FROM results WHERE student_id NOT IN (SELECT id FROM students);
 DELETE FROM progress WHERE student_id NOT IN (SELECT id FROM students);
 ```
 
+## Updates — 2 December 2026 (admin panel fixes)
+
+Fixes for the admin's live report the same day (Add Student failing, autofill
+in the form, assignment/handout forms). Local only — deploy = upload the
+changed files to GitHub, then run the SQL below once in the live Supabase
+SQL Editor.
+
+- **Add Student failed with "Could not create the student." — ROOT CAUSE.**
+  A blank email was stored as `""`, and `students.email` is UNIQUE, so the
+  second blank-email student collided with the first (Saad). Fix: blank
+  email is stored as `NULL` in `POST /api/admin/students` and in
+  `POST /api/auth/register` (several students may now have no email, as the
+  form allows). A UNIQUE race now returns 400 "Username or email already
+  taken." instead of a generic 500, and the frontend already shows the
+  server's message in the toast. Live SQL (run once):
+  `ALTER TABLE assignments ADD COLUMN IF NOT EXISTS start_date date;`
+  `UPDATE students SET email = NULL WHERE email = '';`
+- **Browser autofill in the Add Student form.** The saved admin login was
+  prefilling the Full name field. Fix: `autocomplete="off"` on the form and
+  on the name/username/email/WhatsApp/notes fields, `autocomplete="new-password"`
+  on the password field, and the form's values are cleared when the Admin
+  Panel renders (at once and again 50 ms later, so a late autofill is wiped
+  too). The login form was not touched.
+- **Add Assignment.** Due date is now a native date picker (`<input
+  type="date">`) and there is a new Start date picker (`start_date` column,
+  see the SQL above). A file can now be uploaded from the laptop (PDF/image,
+  under 3 MB, base64 — same pattern as the payment screenshot) or a Drive
+  link pasted; either one is fine, and an uploaded file wins if both are
+  given. The student view shows "Start: … · Due: …", renders the file URL
+  as a real clickable link (plus the Open button), and linkifies URLs inside
+  the details text. The Admin Panel now lists all assignments with a Delete
+  button (existing `DELETE /api/admin/assignments/:id`). Also fixed: the old
+  student assignment view ran `esc()` over the whole line, so the `<br>` tags
+  showed as literal text and values were double-escaped.
+- **Add Handout.** A laptop upload (PDF/image, under 3 MB, base64) is now
+  offered next to the Drive-link field; either a file OR a link is required
+  (enforced in the form and in `POST /api/admin/handouts`). The Admin Panel
+  now lists all handouts with a Delete button (existing
+  `DELETE /api/admin/handouts/:id`).
+- **Add Quiz: no change** (the user said the question-by-question flow is
+  fine); quiz creation is still covered by the regression tests.
+- **Self-audit fixes.** (1) The admin's own row in the Students list had a
+  working Active/Inactive switch and a Delete button: switching the admin
+  off would have locked everyone out (a disabled token stops working), so
+  the switch is now disabled for the admin row, the Delete button is hidden
+  for it, and `PATCH /api/admin/students/:id` refuses to deactivate an admin
+  account. (2) `POST /api/admin/handouts` accepted an empty `file_url`
+  even though the form marked it required — the backend now requires it.
+  (3) File links are validated server-side: a link must be http(s) or an
+  uploaded data URL, and an uploaded file over ~4 MB is rejected (Vercel
+  caps one request at 4.5 MB).
+- **One-time live reset (run once in the Supabase SQL Editor at deploy
+  time, as the user asked for a complete reset of quizzes/results):**
+  `DELETE FROM quiz_attempts; DELETE FROM results; DELETE FROM progress;`
+  This wipes every student's quiz attempts, results and topic progress
+  (including the admin's own test attempts) so all quizzes start fresh.
+
 ## Updates — 2 December 2026 (admin + student walkthrough feedback round)
 
 Implemented from the user's full admin + student walkthrough on 2 December.
