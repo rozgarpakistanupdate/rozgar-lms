@@ -45,6 +45,21 @@ same browser therefore still saw the old student's already-solved quizzes.
   row — all in one transaction. The deletes are explicit, not relying on the
   `ON DELETE CASCADE` foreign keys, because live tables created earlier may
   not have them. The admin account still cannot be deleted.
+- **Same-tab account switch no longer leaks the previous student's
+  quizzes.** The frontend cached each student's attempts/results/schedule
+  in memory and never cleared them on login/logout, so logging in as
+  student B in the same tab showed student A's already-solved quizzes.
+  `resetSessionCaches()` (frontend/js/app.js) now clears those caches at
+  the top of `enterApp()` and in the logout handler; the next view refetches
+  them with the new login's token. A plain page reload always showed the
+  correct state — the bug only appeared on a same-tab switch.
+- **Service-worker cache bust (2 Dec 2026, after the first deploy).** The
+  PWA worker cached `/js/app.js` cache-first under `rpu-lms-v1`, so the
+  live retest kept running the OLD app.js after the delete fix deployed
+  and the same-tab test still failed. Fix: cache renamed to `rpu-lms-v2`
+  and the worker now fetches `/js/app.js` and `/js/config.js` from the
+  network first (cached copy only as an offline fallback). Bump the cache
+  name in `frontend/sw.js` on any future deploy that changes the app shell.
 - **Deleted/disabled accounts lose access immediately.** `authRequired` now
   checks after verifying the token that the account still exists and is
   Active (one cheap query). A deleted or deactivated student's token gets a
