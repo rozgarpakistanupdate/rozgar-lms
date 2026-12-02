@@ -181,12 +181,18 @@ app.post("/api/auth/register", async (req, res) => {
     const { rows } = await db.query(
       `INSERT INTO students (name, username, email, password_hash, role, course, status, whatsapp, notes, fee, joined)
        VALUES ($1, $2, $3, $4, 'student', $5, 'Active', $6, $7, 1000, CURRENT_DATE) RETURNING *`,
-      [name.trim(), username.trim(), (email || "").trim(), hash, course || "asf", (whatsapp || "").trim(), (notes || "").trim()]
+      [name.trim(), username.trim(), (email || "").trim() || null, hash, course || "asf", (whatsapp || "").trim(), (notes || "").trim()]
     );
     const user = publicUser(rows[0]);
     res.status(201).json({ user, token: signToken(user) });
   } catch (e) {
     console.error(e);
+    // Blank email is stored as NULL (not ""), so several students can have
+    // no email. A race with the duplicate check above still surfaces as a
+    // UNIQUE violation — report it as "already taken", not a generic 500.
+    if (e.code === "23505") {
+      return res.status(400).json({ error: "Username or email already taken — choose another one." });
+    }
     res.status(500).json({ error: "Registration failed. Please try again." });
   }
 });
@@ -829,7 +835,7 @@ app.get("/api/attempts", authRequired, async (req, res) => {
 
 app.get("/api/assignments", authRequired, async (req, res) => {
   const { rows } = await db.query(
-    "SELECT id, title, type, subject_id, course, detail, due_date, file_url, created_at FROM assignments ORDER BY created_at DESC"
+    "SELECT id, title, type, subject_id, course, detail, start_date, due_date, file_url, created_at FROM assignments ORDER BY created_at DESC"
   );
   res.json(rows);
 });
@@ -893,11 +899,19 @@ app.post("/api/admin/students", authRequired, adminRequired, async (req, res) =>
     const { rows } = await db.query(
       `INSERT INTO students (name, username, email, password_hash, role, course, status, whatsapp, notes, fee, pay_date, payment_method, screenshot_url, joined)
        VALUES ($1, $2, $3, $4, 'student', $5, 'Active', $6, $7, $8, $9, $10, $11, CURRENT_DATE) RETURNING *`,
-      [name.trim(), username.trim(), (email || "").trim(), hash, course || "asf", (whatsapp || "").trim(), (notes || "").trim(), fee != null ? +fee : 1000, pay_date || null, (payment_method || "").trim() || null, screenshotUrl]
+      [name.trim(), username.trim(), (email || "").trim() || null, hash, course || "asf", (whatsapp || "").trim(), (notes || "").trim(), fee != null ? +fee : 1000, pay_date || null, (payment_method || "").trim() || null, screenshotUrl]
     );
     res.status(201).json(publicUser(rows[0]));
   } catch (e) {
     console.error(e);
+    // Blank email is stored as NULL (not ""), so several students can have
+    // no email — email is UNIQUE, and "" would collide with the first
+    // blank-email student (that was the "Could not create the student"
+    // failure). A race with the duplicate check above still surfaces as a
+    // UNIQUE violation — report it as "already taken", not a generic 500.
+    if (e.code === "23505") {
+      return res.status(400).json({ error: "Username or email already taken." });
+    }
     res.status(500).json({ error: "Could not create the student." });
   }
 });
@@ -915,6 +929,15 @@ app.patch("/api/admin/students/:id", authRequired, adminRequired, async (req, re
   if (nextStatus) { params.push(nextStatus); sets.push("status = $" + params.length); }
   if (typeof payment_method === "string") { params.push(payment_method.trim() || null); sets.push("payment_method = $" + params.length); }
   if (!sets.length) return res.status(400).json({ error: "Nothing to update." });
+  // The admin account must never be deactivated from the panel — its own
+  // token would stop working on the next request and nobody could log back
+  // in to re-enable it.
+  if (nextStatus === "Inactive") {
+    const target = await db.query("SELECT role FROM students WHERE id = $1", [req.params.id]);
+    if (target.rows.length && target.rows[0].role === "admin") {
+      return res.status(400).json({ error: "The admin account cannot be deactivated." });
+    }
+  }
   params.push(req.params.id);
   const { rows } = await db.query(
     "UPDATE students SET " + sets.join(", ") + " WHERE id = $" + params.length + " RETURNING *",
@@ -968,13 +991,30 @@ app.get("/api/admin/results", authRequired, adminRequired, async (req, res) => {
   res.json(rows);
 });
 
+// A file link must be a real link (Drive/website) or an uploaded file
+// (base64 data URL). Anything else is a typo that would render as a dead link.
+function badFileUrl(u) {
+  return !!u && !(u.startsWith("http://") || u.startsWith("https://") || u.startsWith("data:"));
+}
+function tooBigFileUrl(u) {
+  // Uploads travel as base64 inside the JSON body; Vercel caps one request
+  // at 4.5 MB, so a data URL over ~4 MB can never arrive intact.
+  return !!u && u.startsWith("data:") && u.length > 4 * 1024 * 1024;
+}
+
 app.post("/api/admin/assignments", authRequired, adminRequired, async (req, res) => {
-  const { title, type, subject, course, detail, due_date, file_url } = req.body || {};
+  const { title, type, subject, course, detail, start_date, due_date, file_url } = req.body || {};
   if (!title) return res.status(400).json({ error: "Title is required." });
+  const badDate = (d) => d && !/^\d{4}-\d{2}-\d{2}$/.test(d);
+  if (badDate(start_date) || badDate(due_date)) {
+    return res.status(400).json({ error: "Dates must be YYYY-MM-DD." });
+  }
+  if (badFileUrl(file_url)) return res.status(400).json({ error: "File link must be a Drive/website link or an uploaded file." });
+  if (tooBigFileUrl(file_url)) return res.status(400).json({ error: "Uploaded file must be under 3 MB." });
   const { rows } = await db.query(
-    `INSERT INTO assignments (title, type, subject_id, course, detail, due_date, file_url)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-    [title, type || "Assignment", subject || null, course || "asf", detail || null, due_date || null, file_url || null]
+    `INSERT INTO assignments (title, type, subject_id, course, detail, start_date, due_date, file_url)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    [title, type || "Assignment", subject || null, course || "asf", detail || null, start_date || null, due_date || null, file_url || null]
   );
   res.status(201).json(rows[0]);
 });
@@ -987,6 +1027,9 @@ app.delete("/api/admin/assignments/:id", authRequired, adminRequired, async (req
 app.post("/api/admin/handouts", authRequired, adminRequired, async (req, res) => {
   const { subject, topic, title, file_url } = req.body || {};
   if (!subject || !title) return res.status(400).json({ error: "Subject and title are required." });
+  if (!file_url) return res.status(400).json({ error: "Upload a file or paste a Drive link." });
+  if (badFileUrl(file_url)) return res.status(400).json({ error: "File link must be a Drive/website link or an uploaded file." });
+  if (tooBigFileUrl(file_url)) return res.status(400).json({ error: "Uploaded file must be under 3 MB." });
   const { rows } = await db.query(
     "INSERT INTO handouts (subject_id, topic_idx, title, file_url) VALUES ($1, $2, $3, $4) RETURNING *",
     [subject, topic != null ? +topic : null, title, file_url || null]
@@ -1013,7 +1056,7 @@ function ensureAdmin() {
           const hash = await hashPassword(process.env.ADMIN_PASS || "admin123");
           await db.query(
             `INSERT INTO students (name, username, email, password_hash, role, course, status, fee, joined)
-             VALUES ($1, $2, '', $3, 'admin', 'asf', 'Active', 0, CURRENT_DATE)
+             VALUES ($1, $2, NULL, $3, 'admin', 'asf', 'Active', 0, CURRENT_DATE)
              ON CONFLICT (username) DO NOTHING`,
             ["Admin — Rozgar Pakistan Update", adminUser, hash]
           );
