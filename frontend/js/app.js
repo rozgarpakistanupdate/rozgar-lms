@@ -20,6 +20,13 @@
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
+  // Turn http(s) URLs in already-escaped text into clickable links.
+  // Call it on esc()'d text, never on raw input.
+  function linkify(escaped) {
+    return String(escaped || "").replace(/https?:\/\/[^\s<>"']+/g, function (u) {
+      return '<a href="' + u + '" target="_blank" rel="noopener">' + u + "</a>";
+    });
+  }
   function toast(msg) {
     var t = $("toast");
     t.textContent = msg;
@@ -944,7 +951,24 @@
       }
       content.innerHTML = backBarHTML() + '<div class="section-title"><h3>Assignments &amp; Tasks</h3><span class="chip">' + list.length + " assignment" + (list.length > 1 ? "s" : "") + "</span></div>" +
         list.map(function (a) {
-          return '<div class="card quiz-row"><span class="fi" style="width:40px; height:40px; border-radius:9px; background:var(--green-50); color:var(--green-text); display:flex; align-items:center; justify-content:center; font-weight:800; font-size:0.68rem; flex:none;">TASK</span><div style="flex:1; min-width:200px;"><b>' + esc(a.title) + "</b><span>" + esc((a.type ? a.type + " · " : "") + (a.subject_id || "") + (a.created_at ? " · " + new Date(a.created_at).toLocaleDateString() : "") + (a.due_date ? "<br>Due date: " + esc(a.due_date) : "") + (a.detail ? "<br>" + esc(a.detail) : "") + (a.file_url ? "<br>File: " + esc(a.file_url) : "")) + "</span></div>" + (a.file_url ? '<a class="btn small gold" href="' + esc(a.file_url) + '" target="_blank" rel="noopener">Open</a>' : "") + "</div>";
+          // Build the meta line from already-escaped parts joined by real
+          // <br> tags. (The old code ran esc() over the whole string, so the
+          // <br> tags showed up as literal text and values were double-escaped.)
+          var subj = getSubject(a.subject_id);
+          var meta = [];
+          if (a.type) meta.push(esc(a.type));
+          meta.push(esc(subj ? subj.name : (a.subject_id || "General")));
+          if (a.created_at) meta.push(new Date(a.created_at).toLocaleDateString());
+          var lines = [];
+          if (a.start_date) lines.push("Start: " + fmtDate(a.start_date));
+          if (a.due_date) lines.push("Due: " + fmtDate(a.due_date));
+          if (a.detail) lines.push(linkify(esc(a.detail)));
+          if (a.file_url) {
+            lines.push(a.file_url.indexOf("data:") === 0
+              ? "File: uploaded file"
+              : 'File: <a href="' + esc(a.file_url) + '" target="_blank" rel="noopener">' + esc(a.file_url) + "</a>");
+          }
+          return '<div class="card quiz-row"><span class="fi" style="width:40px; height:40px; border-radius:9px; background:var(--green-50); color:var(--green-text); display:flex; align-items:center; justify-content:center; font-weight:800; font-size:0.68rem; flex:none;">TASK</span><div style="flex:1; min-width:200px;"><b>' + esc(a.title) + "</b><span>" + meta.join(" · ") + (lines.length ? "<br>" + lines.join("<br>") : "") + "</span></div>" + (a.file_url ? '<a class="btn small gold" href="' + esc(a.file_url) + '" target="_blank" rel="noopener">Open</a>' : "") + "</div>";
         }).join("");
       bindBackBar();
     });
@@ -1814,17 +1838,31 @@
   }
 
   /* ==================== ADMIN PANEL ==================== */
+  // Wipe the Add Student form. The browser's saved admin login keeps
+  // autofilling into it (the admin username lands in the Full name field),
+  // so the fields are cleared when the panel renders — at once, and again
+  // a beat later in case the autofill lands after the render.
+  function clearAddStudentForm() {
+    ["admName", "admUsername", "admEmail", "admWhats", "admNotes", "admPass", "admShot"].forEach(function (id) {
+      var el = $(id);
+      if (el) el.value = "";
+    });
+    var pm = $("admPayMethod");
+    if (pm) pm.value = "";
+  }
   function renderAdmin() {
     if (!session || session.role !== "admin") { showView("dashboard"); return; }
     var content = $("content");
     content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading admin panel…</p></div>';
     bindBackBar();
-    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings"), apiOrNull("/api/admin/subject-mocks"), apiOrNull("/api/admin/quizzes")]).then(function (res) {
+    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings"), apiOrNull("/api/admin/subject-mocks"), apiOrNull("/api/admin/quizzes"), apiOrNull("/api/assignments"), apiOrNull("/api/handouts")]).then(function (res) {
       var students = res[0] || [];
       var results = res[1] || [];
       var mockSettings = res[2] || {};
       var subjectMocks = res[3] || [];
       var customQuizzes = res[4] || [];
+      var assignments = res[5] || [];
+      var handouts = res[6] || [];
       var maxAtt = mockSettings.mock_max_attempts || 1;
       var html = backBarHTML() + '<div class="section-title"><h3>Admin Panel</h3><span class="chip">' + students.length + " students</span></div>" +
         '<div class="stat-grid three" style="margin-bottom:1rem;">' +
@@ -1844,8 +1882,8 @@
           return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(m.title) + '</b><span>' + esc(s ? s.name : m.subject_id) + " · " + m.question_count + " MCQs · Attempts: " + m.max_attempts + (m.open_date ? " · Opens " + fmtDate(m.open_date) : " · Open now") + " · " + (m.assigned_to && m.assigned_to.length ? m.assigned_to.length + " student(s) assigned" : "All students") + " · " + (m.students_attempted || 0) + " attempted</span></div>" + '<button class="btn small ghost" data-del-submock="' + m.id + '" data-title="' + esc(m.title) + '">Delete</button></div>';
         }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0.8rem 0 0;">No subject mock tests yet.</p>') + "</div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Student</h4>' +
-        '<form id="adminAddForm" class="form-grid"><input class="input" id="admName" placeholder="Full name *" required /><input class="input" id="admUsername" placeholder="Username (no spaces) *" required /><input class="input" id="admEmail" type="email" placeholder="Email" /><input class="input" id="admWhats" placeholder="WhatsApp number" /><input class="input" id="admNotes" placeholder="Notes (optional)" /><select class="input" id="admPayMethod"><option value="">Payment method — not set</option><option>JazzCash</option><option>Easypaisa</option><option>Bank transfer</option><option>Cash</option></select>' +
-        '<div class="pw-wrap"><input class="input" id="admPass" type="password" placeholder="Password *" required /><button class="pw-eye" type="button" id="admPassEye" aria-label="Show password">&#128065;</button></div>' +
+        '<form id="adminAddForm" class="form-grid" autocomplete="off"><input class="input" id="admName" placeholder="Full name *" required autocomplete="off" /><input class="input" id="admUsername" placeholder="Username (no spaces) *" required autocomplete="off" /><input class="input" id="admEmail" type="email" placeholder="Email" autocomplete="off" /><input class="input" id="admWhats" placeholder="WhatsApp number" autocomplete="off" /><input class="input" id="admNotes" placeholder="Notes (optional)" autocomplete="off" /><select class="input" id="admPayMethod"><option value="">Payment method — not set</option><option>JazzCash</option><option>Easypaisa</option><option>Bank transfer</option><option>Cash</option></select>' +
+        '<div class="pw-wrap"><input class="input" id="admPass" type="password" placeholder="Password *" required autocomplete="new-password" /><button class="pw-eye" type="button" id="admPassEye" aria-label="Show password">&#128065;</button></div>' +
         '<p class="note" style="grid-column:1/-1; margin:-0.2rem 0 0;">Password must be at least 8 characters, with one capital letter, one number and one special character (e.g. @).</p>' +
         '<p class="note err" id="admPassErr" style="grid-column:1/-1; display:none;"></p>' +
         '<label class="note" style="grid-column:1/-1;">Payment screenshot (image, under 3 MB)<br /><input class="input" id="admShot" type="file" accept="image/*" style="margin-top:0.3rem;" /></label>' +
@@ -1853,10 +1891,14 @@
         '<p class="note">New accounts are created Active. The student can log in from any device with the username/email and password you set — the account lives in the database, not on one phone.</p></div>' +
         '<div class="card" style="margin-bottom:1rem;"><div class="row-head"><h4>Students</h4><button class="btn small gold" id="exportStudentsCsv">Download CSV</button></div><div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Username / Email</th><th style="text-align:left;">Course</th><th style="text-align:left;">Notes</th><th style="text-align:left;">Fee</th><th style="text-align:left;">Screenshot</th><th>Status</th><th style="text-align:right;">Actions</th></tr>' +
         students.map(function (s) {
-          return "<tr><td><b>" + esc(s.name) + "</b>" + (s.whatsapp ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.whatsapp) + "</span>" : "") + "</td><td>" + esc(s.username) + "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.email || "—") + "</span></td><td>" + esc(s.course || "asf") + "</td><td>" + esc(s.notes || "—") + "</td><td>" + (s.fee != null ? "Rs " + s.fee : "Rs 1,000") + (s.payment_method ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.payment_method) + "</span>" : "") + "</td><td>" + (s.screenshot_url ? '<a href="' + esc(s.screenshot_url) + '" target="_blank" rel="noopener"><img src="' + esc(s.screenshot_url) + '" alt="Payment screenshot" style="width:44px; height:44px; object-fit:cover; border-radius:6px; border:1px solid var(--line); vertical-align:middle;" /></a>' : "—") + '</td><td><label class="switch"><input type="checkbox" data-student-switch="' + s.id + '"' + (s.status === "Active" ? " checked" : "") + ' /><i></i></label><br><span class="chip' + (s.status === "Active" ? " gold" : "") + '">' + esc(s.status) + '</span></td><td style="text-align:right;"><button class="btn small ghost" data-del-student="' + s.id + '" data-name="' + esc(s.name) + '">Delete</button></td></tr>';
+          return "<tr><td><b>" + esc(s.name) + "</b>" + (s.whatsapp ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.whatsapp) + "</span>" : "") + "</td><td>" + esc(s.username) + "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.email || "—") + "</span></td><td>" + esc(s.course || "asf") + "</td><td>" + esc(s.notes || "—") + "</td><td>" + (s.fee != null ? "Rs " + s.fee : "Rs 1,000") + (s.payment_method ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.payment_method) + "</span>" : "") + "</td><td>" + (s.screenshot_url ? '<a href="' + esc(s.screenshot_url) + '" target="_blank" rel="noopener"><img src="' + esc(s.screenshot_url) + '" alt="Payment screenshot" style="width:44px; height:44px; object-fit:cover; border-radius:6px; border:1px solid var(--line); vertical-align:middle;" /></a>' : "—") + '</td><td><label class="switch"><input type="checkbox" data-student-switch="' + s.id + '"' + (s.status === "Active" ? " checked" : "") + (s.role === "admin" ? " disabled" : "") + ' /><i></i></label><br><span class="chip' + (s.status === "Active" ? " gold" : "") + '">' + esc(s.status) + '</span></td><td style="text-align:right;">' + (s.role === "admin" ? '<span style="color:var(--muted); font-size:0.85rem;">Admin</span>' : '<button class="btn small ghost" data-del-student="' + s.id + '" data-name="' + esc(s.name) + '">Delete</button>') + "</td></tr>";
         }).join("") + "</table></div></div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Assignment</h4>' +
-        '<form id="adminAssignForm" class="form-grid"><input class="input" id="asgTitle" placeholder="Assignment title *" required /><select class="input" id="asgSubject"><option value="">General</option>' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="asgDue" placeholder="Due date (e.g. 20 Dec 2026)" /><input class="input" id="asgFile" placeholder="File link (optional)" /><input class="input" id="asgDetail" placeholder="Details (optional)" /><button class="btn gold" type="submit">Add Assignment</button></form></div>' +
+        '<form id="adminAssignForm" class="form-grid"><input class="input" id="asgTitle" placeholder="Assignment title *" required /><select class="input" id="asgSubject"><option value="">General</option>' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><label class="note">Start date<br /><input class="input" id="asgStart" type="date" style="margin-top:0.3rem;" /></label><label class="note">Due date<br /><input class="input" id="asgDue" type="date" style="margin-top:0.3rem;" /></label><input class="input" id="asgFile" placeholder="File link (Drive link, optional)" /><input class="input" id="asgDetail" placeholder="Details (optional)" /><label class="note" style="grid-column:1/-1;">Upload a file from this device (PDF/image, under 3 MB) — or paste a link above; either one is fine<br /><input class="input" id="asgUpload" type="file" accept=".pdf,image/*" style="margin-top:0.3rem;" /></label><button class="btn gold" type="submit">Add Assignment</button></form>' +
+        (assignments.length ? '<div style="margin-top:0.8rem;">' + assignments.map(function (a) {
+          var s = getSubject(a.subject_id);
+          return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(a.title) + '</b><span>' + esc(s ? s.name : (a.subject_id || "General")) + (a.start_date ? " · Start " + fmtDate(a.start_date) : "") + (a.due_date ? " · Due " + fmtDate(a.due_date) : "") + (a.file_url ? " · File attached" : "") + "</span></div>" + '<button class="btn small ghost" data-del-assignment="' + a.id + '" data-title="' + esc(a.title) + '">Delete</button></div>';
+        }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0.8rem 0 0;">No assignments yet.</p>') + "</div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.4rem;">Add Quiz</h4>' +
         '<p class="note" style="margin:0 0 0.8rem;">Create an MCQ quiz for one subject. Each question has 4 options and one correct answer. Students see it in that subject\'s Quizzes list — one attempt only, with the same review screen as other quizzes.</p>' +
         '<form id="adminQuizForm" class="form-grid"><input class="input" id="cqTitle" placeholder="Quiz title * (e.g. English Grammar Quiz 1)" required /><select class="input" id="cqSubject">' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select></form>' +
@@ -1867,14 +1909,20 @@
           return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(q.title) + '</b><span>' + esc(s ? s.name : q.subject_id) + " · " + q.question_count + " questions · One attempt</span></div>" + '<button class="btn small ghost" data-del-quiz="' + q.id + '" data-title="' + esc(q.title) + '">Delete</button></div>';
         }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0.8rem 0 0;">No custom quizzes yet.</p>') + "</div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Handout</h4>' +
-        '<form id="adminHandoutForm" class="form-grid"><input class="input" id="hndTitle" placeholder="Handout title *" required /><select class="input" id="hndSubject">' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="hndFile" placeholder="File URL (Drive link) *" required /><button class="btn gold" type="submit">Add Handout</button></form>' +
-        '<p class="note">Upload the file to Google Drive and paste the link here — the LMS stores the link, not the file.</p></div>' +
+        '<form id="adminHandoutForm" class="form-grid"><input class="input" id="hndTitle" placeholder="Handout title *" required /><select class="input" id="hndSubject">' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="hndFile" placeholder="File URL (Drive link)" /><label class="note" style="grid-column:1/-1;">Upload a file from this device (PDF/image, under 3 MB)<br /><input class="input" id="hndUpload" type="file" accept=".pdf,image/*" style="margin-top:0.3rem;" /></label><button class="btn gold" type="submit">Add Handout</button></form>' +
+        '<p class="note">Upload a file from this device, or paste a Google Drive link — one of the two is required. The LMS stores the file or the link.</p>' +
+        (handouts.length ? '<div style="margin-top:0.8rem;">' + handouts.map(function (h) {
+          var s = getSubject(h.subject_id);
+          return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(h.title) + '</b><span>' + esc(s ? s.name : h.subject_id) + (h.file_url ? (h.file_url.indexOf("data:") === 0 ? " · Uploaded file" : ' · <a href="' + esc(h.file_url) + '" target="_blank" rel="noopener">Open file</a>') : "") + "</span></div>" + '<button class="btn small ghost" data-del-handout="' + h.id + '" data-title="' + esc(h.title) + '">Delete</button></div>';
+        }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0.8rem 0 0;">No admin handouts yet.</p>') + "</div>" +
         '<div class="card"><div class="row-head"><h4>Results</h4><button class="btn small gold" id="exportResultsCsv">Download CSV</button></div><div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Test</th><th>Score</th><th>Date</th></tr>' +
         (results.slice(0, 50).map(function (r) {
           return "<tr><td><b>" + esc(r.student_name || r.username || "") + "</b></td><td>" + esc(r.test || r.title) + "</td><td><b>" + r.score + "/" + r.total + "</b></td><td>" + new Date(r.taken_at).toLocaleDateString() + "</td></tr>";
         }).join("") || '<tr><td colspan="4" style="color:var(--muted);">No results yet.</td></tr>') + "</table></div></div>";
       content.innerHTML = html;
       bindBackBar();
+      clearAddStudentForm();
+      setTimeout(clearAddStudentForm, 50);
       $("adminAddForm").addEventListener("submit", function (e) {
         e.preventDefault();
         var errBox = $("admPassErr");
@@ -2002,15 +2050,51 @@
       });
       $("adminAssignForm").addEventListener("submit", function (e) {
         e.preventDefault();
-        var body = { title: $("asgTitle").value.trim(), subject: $("asgSubject").value, due_date: $("asgDue").value.trim(), file_url: $("asgFile").value.trim(), detail: $("asgDetail").value.trim() };
+        var body = { title: $("asgTitle").value.trim(), subject: $("asgSubject").value, start_date: $("asgStart").value || null, due_date: $("asgDue").value || null, file_url: $("asgFile").value.trim(), detail: $("asgDetail").value.trim() };
         if (!body.title) { toast("Title is required."); return; }
-        api("/api/admin/assignments", { method: "POST", body: body }).then(function () { toast("Assignment added."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+        var file = $("asgUpload").files && $("asgUpload").files[0];
+        function sendAssign() {
+          api("/api/admin/assignments", { method: "POST", body: body }).then(function () { toast("Assignment added."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+        }
+        if (file) {
+          // An uploaded file wins over the pasted link when both are given.
+          if (file.size > 3 * 1024 * 1024) { toast("File must be under 3 MB."); return; }
+          var reader = new FileReader();
+          reader.onload = function () { body.file_url = reader.result; sendAssign(); };
+          reader.onerror = function () { toast("Could not read the file."); };
+          reader.readAsDataURL(file);
+        } else { sendAssign(); }
+      });
+      content.querySelectorAll("[data-del-assignment]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          openConfirm("Delete assignment <b>" + esc(b.getAttribute("data-title")) + "</b>?", "Yes, Delete", function () {
+            api("/api/admin/assignments/" + b.getAttribute("data-del-assignment"), { method: "DELETE" }).then(function () { toast("Assignment deleted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+          });
+        });
       });
       $("adminHandoutForm").addEventListener("submit", function (e) {
         e.preventDefault();
         var body = { title: $("hndTitle").value.trim(), subject: $("hndSubject").value, file_url: $("hndFile").value.trim() };
-        if (!body.title || !body.file_url) { toast("Title and file URL are required."); return; }
-        api("/api/admin/handouts", { method: "POST", body: body }).then(function () { toast("Handout added."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+        if (!body.title) { toast("Title is required."); return; }
+        var file = $("hndUpload").files && $("hndUpload").files[0];
+        function sendHandout() {
+          if (!body.file_url) { toast("Upload a file or paste a Drive link."); return; }
+          api("/api/admin/handouts", { method: "POST", body: body }).then(function () { toast("Handout added."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+        }
+        if (file) {
+          if (file.size > 3 * 1024 * 1024) { toast("File must be under 3 MB."); return; }
+          var reader = new FileReader();
+          reader.onload = function () { body.file_url = reader.result; sendHandout(); };
+          reader.onerror = function () { toast("Could not read the file."); };
+          reader.readAsDataURL(file);
+        } else { sendHandout(); }
+      });
+      content.querySelectorAll("[data-del-handout]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          openConfirm("Delete handout <b>" + esc(b.getAttribute("data-title")) + "</b>?", "Yes, Delete", function () {
+            api("/api/admin/handouts/" + b.getAttribute("data-del-handout"), { method: "DELETE" }).then(function () { toast("Handout deleted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+          });
+        });
       });
     });
   }
