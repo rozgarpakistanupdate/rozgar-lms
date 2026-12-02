@@ -35,6 +35,18 @@ function publicUser(row) {
   };
 }
 
+// Admin-only view of a student: everything publicUser returns, plus the
+// readable password. The admin sets every student's password, so the panel
+// shows it (masked, with an eye toggle) and can change it. This serializer
+// must NEVER be used for a student-facing response — publicUser is the only
+// shape students ever see, and it has no password field at all.
+function adminUser(row) {
+  if (!row) return null;
+  const u = publicUser(row);
+  u.password_plain = row.password_plain || null;
+  return u;
+}
+
 async function hashPassword(plain) {
   return bcrypt.hash(plain, 10);
 }
@@ -87,4 +99,4 @@ function adminRequired(req, res, next) {
   next();
 }
 
-module.exports = { signToken, publicUser, hashPassword, checkPassword, findByLogin, authRequired, adminRequired };
+module.exports = { signToken, publicUser, adminUser, hashPassword, checkPassword, findByLogin, authRequired, adminRequired };
