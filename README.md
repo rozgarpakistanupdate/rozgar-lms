@@ -32,6 +32,35 @@ All three services have a free tier. No paid plan is needed.
 - My Results, Leaderboard, Fee & Admission page (Rs 1,000 — kept exactly as in the live LMS), Admin Panel (add student, on/off access)
 - Lecture Schedule: ASF Act first (7–20 Dec 2026), then one subject per week, Sunday mock tests
 
+## Updates — 2 December 2026 (delete fix)
+
+Deleting a student from the Admin Panel only removed the row from
+`students` — their rows in `progress`, `quiz_attempts` and `results` stayed
+behind, and their 30-day login token kept working. The next student on the
+same browser therefore still saw the old student's already-solved quizzes.
+
+- **Delete now cascades.** `DELETE /api/admin/students/:id` deletes the
+  student's `progress`, `quiz_attempts` and `results` rows, removes their id
+  from every `subject_mocks.assigned_to` array, then deletes the `students`
+  row — all in one transaction. The deletes are explicit, not relying on the
+  `ON DELETE CASCADE` foreign keys, because live tables created earlier may
+  not have them. The admin account still cannot be deleted.
+- **Deleted/disabled accounts lose access immediately.** `authRequired` now
+  checks after verifying the token that the account still exists and is
+  Active (one cheap query). A deleted or deactivated student's token gets a
+  401, and the frontend clears it and shows the login page. Login itself
+  already rejected inactive accounts; only already-issued tokens kept working.
+- **One-time cleanup for rows orphaned before this fix.** Students deleted
+  earlier left orphaned rows behind. Run this ONCE in the Supabase SQL Editor
+  at deploy time (it only touches rows whose student no longer exists, and is
+  safe to re-run):
+
+```sql
+DELETE FROM quiz_attempts WHERE student_id NOT IN (SELECT id FROM students);
+DELETE FROM results WHERE student_id NOT IN (SELECT id FROM students);
+DELETE FROM progress WHERE student_id NOT IN (SELECT id FROM students);
+```
+
 ## Updates — 2 December 2026 (admin + student walkthrough feedback round)
 
 Implemented from the user's full admin + student walkthrough on 2 December.
