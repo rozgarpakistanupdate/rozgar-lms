@@ -52,16 +52,32 @@ async function findByLogin(identifier) {
   return rows[0] || null;
 }
 
-function authRequired(req, res, next) {
+async function authRequired(req, res, next) {
   const h = req.headers.authorization || "";
   const token = h.startsWith("Bearer ") ? h.slice(7) : null;
   if (!token) return res.status(401).json({ error: "Login required. Please log in again." });
+  let payload;
   try {
-    req.user = jwt.verify(token, JWT_SECRET);
-    next();
+    payload = jwt.verify(token, JWT_SECRET);
   } catch (e) {
     return res.status(401).json({ error: "Session expired. Please log in again." });
   }
+  // The account must still exist and be Active. A token lives 30 days, so
+  // without this check a deleted (or disabled) student's token would keep
+  // working — and keep serving their old solved quizzes — long after the
+  // account is gone. The frontend clears the token on a real 401.
+  try {
+    const { rows } = await db.query("SELECT id, status FROM students WHERE id = $1", [payload.id]);
+    if (!rows.length || rows[0].status !== "Active") {
+      return res.status(401).json({ error: "This account no longer exists. Please log in again." });
+    }
+  } catch (e) {
+    // DB unreachable: let the request through. The endpoint itself needs the
+    // DB and will fail there, and a transient outage must not log everyone out.
+    console.error("[auth] account check failed:", e.message);
+  }
+  req.user = payload;
+  next();
 }
 
 function adminRequired(req, res, next) {
