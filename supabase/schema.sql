@@ -23,6 +23,11 @@ CREATE TABLE IF NOT EXISTS students (
   username      text NOT NULL UNIQUE,
   email         text UNIQUE,
   password_hash text NOT NULL,
+  -- Readable copy of the password for the admin (admin instruction,
+  -- 2 Dec 2026 — same reason the old LMS saved passwords in Sheet col I).
+  -- Login uses password_hash only; password_plain is returned ONLY by the
+  -- admin-only /api/admin/students endpoint and never to students.
+  password_plain text,
   role          text NOT NULL DEFAULT 'student' CHECK (role IN ('student','admin')),
   course        text NOT NULL DEFAULT 'asf',
   status        text NOT NULL DEFAULT 'Active' CHECK (status IN ('Active','Inactive')),
