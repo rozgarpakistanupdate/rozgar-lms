@@ -924,14 +924,38 @@ app.patch("/api/admin/students/:id", authRequired, adminRequired, async (req, re
   res.json(publicUser(rows[0]));
 });
 
+// Deleting a student removes ALL of their data — progress, quiz attempts,
+// results — and unassigns them from any per-subject mock, then deletes the
+// account itself, all in one transaction. The deletes are explicit: the
+// schema has ON DELETE CASCADE, but live tables created earlier may not, and
+// without the cascade a deleted student's solved quizzes stayed behind and
+// kept showing up for the next student on the same browser.
 app.delete("/api/admin/students/:id", authRequired, adminRequired, async (req, res) => {
   const target = await db.query("SELECT role FROM students WHERE id = $1", [req.params.id]);
   if (!target.rows.length) return res.status(404).json({ error: "Student not found." });
   if (target.rows[0].role === "admin") {
     return res.status(400).json({ error: "The admin account cannot be deleted." });
   }
-  await db.query("DELETE FROM students WHERE id = $1", [req.params.id]);
-  res.json({ ok: true });
+  const client = await db.pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("DELETE FROM progress WHERE student_id = $1", [req.params.id]);
+    await client.query("DELETE FROM quiz_attempts WHERE student_id = $1", [req.params.id]);
+    await client.query("DELETE FROM results WHERE student_id = $1", [req.params.id]);
+    await client.query(
+      "UPDATE subject_mocks SET assigned_to = assigned_to - $1::text WHERE assigned_to @> $2::jsonb",
+      [req.params.id, JSON.stringify([req.params.id])]
+    );
+    await client.query("DELETE FROM students WHERE id = $1", [req.params.id]);
+    await client.query("COMMIT");
+    res.json({ ok: true });
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error(e);
+    res.status(500).json({ error: "Could not delete the student." });
+  } finally {
+    client.release();
+  }
 });
 
 app.get("/api/admin/results", authRequired, adminRequired, async (req, res) => {
