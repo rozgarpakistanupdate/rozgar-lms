@@ -12,6 +12,7 @@ const db = require("./db");
 const {
   signToken,
   publicUser,
+  adminUser,
   hashPassword,
   checkPassword,
   findByLogin,
@@ -102,6 +103,23 @@ function lockError() {
   return { error: "Pehle upar wale lectures dekhein — complete the previous lecture first." };
 }
 
+// First topic (0..upto) the student has NOT marked complete, or null when
+// all of them are done. Progress is the source of truth; a missing row (or
+// done=false) counts as not done. Used to gate mock tests and weekly quizzes
+// behind lecture completion.
+async function firstIncompleteTopic(studentId, subjectId, upto) {
+  const { rows } = await db.query(
+    "SELECT topic_idx FROM progress WHERE student_id = $1 AND subject_id = $2 AND done = true AND topic_idx <= $3",
+    [studentId, subjectId, upto]
+  );
+  const done = {};
+  rows.forEach((r) => {
+    done[+r.topic_idx] = true;
+  });
+  for (let i = 0; i <= upto; i++) if (!done[i]) return i;
+  return null;
+}
+
 // ---------- full mock test gating ----------
 // The Full Mock Test stays closed until the admin sets an opening date
 // (settings key mock_open_date, 'YYYY-MM-DD'; no row = closed). How many
@@ -179,9 +197,9 @@ app.post("/api/auth/register", async (req, res) => {
     }
     const hash = await hashPassword(password);
     const { rows } = await db.query(
-      `INSERT INTO students (name, username, email, password_hash, role, course, status, whatsapp, notes, fee, joined)
-       VALUES ($1, $2, $3, $4, 'student', $5, 'Active', $6, $7, 1000, CURRENT_DATE) RETURNING *`,
-      [name.trim(), username.trim(), (email || "").trim() || null, hash, course || "asf", (whatsapp || "").trim(), (notes || "").trim()]
+      `INSERT INTO students (name, username, email, password_hash, password_plain, role, course, status, whatsapp, notes, fee, joined)
+       VALUES ($1, $2, $3, $4, $5, 'student', $6, 'Active', $7, $8, 1000, CURRENT_DATE) RETURNING *`,
+      [name.trim(), username.trim(), (email || "").trim() || null, hash, password, course || "asf", (whatsapp || "").trim(), (notes || "").trim()]
     );
     const user = publicUser(rows[0]);
     res.status(201).json({ user, token: signToken(user) });
@@ -388,9 +406,18 @@ app.get("/api/questions", authRequired, async (req, res) => {
 
 // Lecture quiz (non-ASF subjects): 5 questions, same rotation as the current LMS.
 // Weekly quiz (10 questions, 10 minutes — same as the current LMS).
+// Locked until the student has marked Topic 1 of that subject complete —
+// a student who never took Lecture 1 must not be able to attempt it.
+// Admins bypass the lock (the admin tests as admin).
 app.get("/api/quizzes/weekly", authRequired, async (req, res) => {
   const subject = req.query.subject;
   if (!subject) return res.status(400).json({ error: "subject is required." });
+  if (req.user.role !== "admin") {
+    const missing = await firstIncompleteTopic(req.user.id, subject, 0);
+    if (missing !== null) {
+      return res.status(403).json({ error: "Weekly Quiz is locked — pehle Topic 1 complete karo, phir Weekly Quiz khulega." });
+    }
+  }
   const bank = await getWeeklyBank(subject);
   if (!bank.length) return res.status(404).json({ error: "No questions for this subject." });
   res.json({ title: subject + " — Weekly Quiz", time_minutes: 10, questions: stripAnswers(bank) });
@@ -436,9 +463,20 @@ app.get("/api/quizzes/asf-lecture", authRequired, async (req, res) => {
 });
 
 // ASF mock tests: 1 = Lectures 1-6 (70 MCQs), 2 = full ASF Act (99 MCQs).
+// Locked behind lecture completion — Mock 1 needs Lectures 1–6 marked
+// complete, Mock 2 needs Lectures 1–9. Admins bypass the lock.
 app.get("/api/quizzes/asf-mock", authRequired, async (req, res) => {
   const n = +req.query.n || 1;
   const upto = n === 1 ? 6 : 9;
+  if (req.user.role !== "admin") {
+    const missing = await firstIncompleteTopic(req.user.id, "asf", upto - 1);
+    if (missing !== null) {
+      return res.status(403).json({
+        error:
+          "Mock Test " + n + " ke liye Lectures 1–" + upto + " complete hone chahiye — pehle Lecture " + (missing + 1) + " complete karo.",
+      });
+    }
+  }
   const { rows } = await db.query(
     "SELECT * FROM questions WHERE subject_id = 'asf' AND kind = 'lecture' AND topic_idx < $1 ORDER BY topic_idx, sort",
     [upto]
@@ -864,7 +902,7 @@ app.get("/api/handouts/topic", authRequired, async (req, res) => {
 // ---------- admin ----------
 app.get("/api/admin/students", authRequired, adminRequired, async (req, res) => {
   const { rows } = await db.query(
-    `SELECT id, name, username, email, role, course, status, whatsapp, notes, fee, pay_date, payment_method, screenshot_url, joined, created_at
+    `SELECT id, name, username, email, password_plain, role, course, status, whatsapp, notes, fee, pay_date, payment_method, screenshot_url, joined, created_at
      FROM students ORDER BY created_at DESC`
   );
   res.json(rows);
@@ -897,9 +935,9 @@ app.post("/api/admin/students", authRequired, adminRequired, async (req, res) =>
     }
     const hash = await hashPassword(password);
     const { rows } = await db.query(
-      `INSERT INTO students (name, username, email, password_hash, role, course, status, whatsapp, notes, fee, pay_date, payment_method, screenshot_url, joined)
-       VALUES ($1, $2, $3, $4, 'student', $5, 'Active', $6, $7, $8, $9, $10, $11, CURRENT_DATE) RETURNING *`,
-      [name.trim(), username.trim(), (email || "").trim() || null, hash, course || "asf", (whatsapp || "").trim(), (notes || "").trim(), fee != null ? +fee : 1000, pay_date || null, (payment_method || "").trim() || null, screenshotUrl]
+      `INSERT INTO students (name, username, email, password_hash, password_plain, role, course, status, whatsapp, notes, fee, pay_date, payment_method, screenshot_url, joined)
+       VALUES ($1, $2, $3, $4, $5, 'student', $6, 'Active', $7, $8, $9, $10, $11, $12, CURRENT_DATE) RETURNING *`,
+      [name.trim(), username.trim(), (email || "").trim() || null, hash, password, course || "asf", (whatsapp || "").trim(), (notes || "").trim(), fee != null ? +fee : 1000, pay_date || null, (payment_method || "").trim() || null, screenshotUrl]
     );
     res.status(201).json(publicUser(rows[0]));
   } catch (e) {
@@ -945,6 +983,31 @@ app.patch("/api/admin/students/:id", authRequired, adminRequired, async (req, re
   );
   if (!rows.length) return res.status(404).json({ error: "Student not found." });
   res.json(publicUser(rows[0]));
+});
+
+// Change a student's password (admin only — including the admin account
+// itself, so the admin can change their own password from the panel). The
+// admin sets every student's password, so the panel also shows it: login
+// keeps using password_hash, and password_plain stores the readable copy
+// for the admin. Weak passwords are rejected with the same policy as
+// account creation.
+app.post("/api/admin/students/:id/reset-password", authRequired, adminRequired, async (req, res) => {
+  try {
+    const { password } = req.body || {};
+    const pwErr = passwordError(password);
+    if (pwErr) return res.status(400).json({ error: pwErr });
+    const target = await db.query("SELECT id FROM students WHERE id = $1", [req.params.id]);
+    if (!target.rows.length) return res.status(404).json({ error: "Student not found." });
+    const hash = await hashPassword(password);
+    const { rows } = await db.query(
+      "UPDATE students SET password_hash = $1, password_plain = $2 WHERE id = $3 RETURNING *",
+      [hash, password, req.params.id]
+    );
+    res.json(adminUser(rows[0]));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not change the password." });
+  }
 });
 
 // Deleting a student removes ALL of their data — progress, quiz attempts,
@@ -1055,10 +1118,10 @@ function ensureAdmin() {
         if (!rows.length) {
           const hash = await hashPassword(process.env.ADMIN_PASS || "admin123");
           await db.query(
-            `INSERT INTO students (name, username, email, password_hash, role, course, status, fee, joined)
-             VALUES ($1, $2, NULL, $3, 'admin', 'asf', 'Active', 0, CURRENT_DATE)
+            `INSERT INTO students (name, username, email, password_hash, password_plain, role, course, status, fee, joined)
+             VALUES ($1, $2, NULL, $3, $4, 'admin', 'asf', 'Active', 0, CURRENT_DATE)
              ON CONFLICT (username) DO NOTHING`,
-            ["Admin — Rozgar Pakistan Update", adminUser, hash]
+            ["Admin — Rozgar Pakistan Update", adminUser, hash, process.env.ADMIN_PASS || "admin123"]
           );
           console.log("Admin account created:", adminUser);
         }
