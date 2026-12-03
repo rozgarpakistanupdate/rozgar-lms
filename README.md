@@ -140,6 +140,55 @@ SQL Editor.
   This wipes every student's quiz attempts, results and topic progress
   (including the admin's own test attempts) so all quizzes start fresh.
 
+## Updates — 2 December 2026 (admin panel round 4)
+
+Fixes for the admin's live report the same day (password visibility,
+mock-test gating, messy subject-mock list, data visibility). Local only —
+deploy = upload the changed files to GitHub, then run the SQL below once
+in the live Supabase SQL Editor.
+
+- **Admin can see and change every student's password (admin's explicit
+  instruction).** New column `password_plain` on `students` — login still
+  uses `password_hash` only. The plaintext is stored on admin-create,
+  self-register, and password change. `GET /api/admin/students` returns it;
+  every student-facing response uses `publicUser()`, which has no password
+  field at all (verified: `/api/me`, leaderboard, admin results as a
+  student → 403). The Students list shows a Password column (masked
+  ••••••, eye toggle to reveal) and a "Change password" action per student
+  — including the admin's own row — with the same policy as account
+  creation (8+ chars, capital, number, special), via new admin-only
+  `POST /api/admin/students/:id/reset-password`. Existing accounts show
+  "—" until their password is changed once; no existing password value
+  was backfilled. NOTE (admin's instruction, same reason the old Netlify
+  LMS saved passwords in Sheet col I): passwords are now stored readable
+  for the admin. This is weaker than hash-only storage — it is what the
+  admin asked for so a forgotten password can be looked up or reset.
+- **ASF Mock Test 1, Mock Test 2 and Weekly Quiz are locked behind
+  lecture completion.** They used to be open to everyone, even a student
+  who never took Lecture 1. Now: Mock 1 needs ASF Lectures 1–6 marked
+  complete, Mock 2 needs Lectures 1–9, and a Weekly Quiz needs Topic 1 of
+  that subject complete. Enforced in the backend (403 naming the first
+  still-missing lecture) and shown locked in the frontend with the same
+  message; admins bypass the locks. The Full Mock Test keeps its own date
+  gate (opens 31 Dec 2026) and admin-created subject mocks keep their own
+  open-date/assigned-to rules — neither was changed.
+- **Subject Mock Test lists redesigned.** Both lists crammed everything
+  into one long line. Admin list rows now show title, subject, question
+  count, attempts allowed, open date, assigned students by NAME (was: "N
+  student(s) assigned"), attempted count, Delete. Student rows in the
+  Quizzes tab now show title, question count, attempts allowed, open date
+  and attempts used on two short lines. All actions (delete, open) kept.
+- **Data visibility.** New "Data" card in the Admin Panel with live counts
+  (students, active students, quiz results, assignments, handouts, custom
+  quizzes, subject mocks, mock tests taken), and a Download CSV button on
+  EVERY list (students + results already had one; assignments, handouts,
+  custom quizzes and subject mocks added). Counts come from the existing
+  admin endpoints — no new endpoint, no new storage. All data lives in the
+  Supabase database; there is no Google Sheet sync (no live Apps Script
+  URL exists to sync to — the old Netlify LMS was the one with a sheet).
+- **Live SQL (run once):**
+  `ALTER TABLE students ADD COLUMN IF NOT EXISTS password_plain text;`
+
 ## Updates — 2 December 2026 (admin + student walkthrough feedback round)
 
 Implemented from the user's full admin + student walkthrough on 2 December.
@@ -298,6 +347,60 @@ Implemented from the user's detailed feedback. No seeded content was changed
 - **Session persistence**: the token is cleared only on a real 401/403;
   cold-start timeouts retry once and keep the session instead of logging
   the student out.
+
+## Updates — 3 December 2026 (Community Chat v1)
+
+One group chat for all students, WhatsApp-group style, inside the LMS
+(student sidebar: "Community Chat"; admin: "Chat" card in the Admin Panel).
+Implemented from the user's approval on 3 December 2026.
+
+- **Identity: username only.** Chat shows each student's username (their
+  ID) — real names are never shown. The admin posts as "Admin" with a
+  badge; the auto-moderation bot posts as "Rozgar Bot".
+- **Features:** text messages; @admin / @username mentions (highlighted);
+  reply to a message (quoted); emoji reactions (10 emojis, with counts);
+  delete own message (admin can delete any); edit own text message within
+  10 minutes; admin pins (pinned bar at the top); emoji keyboard; sticker
+  picker with 12 stickers (8 large emoji + 4 generated PNG stickers in
+  `frontend/assets/stickers/`); search old messages; photos (upload under
+  3 MB, base64 — same pattern as the payment-screenshot upload); voice
+  notes (record in the browser via MediaRecorder, webm, max 2 minutes,
+  under 3 MB, playable with an audio element). Chat refreshes by polling
+  every 5 seconds while the tab is open; page size 50, newest at bottom;
+  "Load older messages" loads earlier pages. Only logged-in students can
+  read/post.
+- **Restrictions (admin-controlled, enforced server-side):**
+  announcement-only mode (only the admin can post); slow mode (seconds
+  between messages per student, default 30, 0 = off); timed mute — the
+  admin can restrict a student for 1 hour / 6 hours / 24 hours / 7 days
+  (muted students can read but not post), with unmute.
+- **Word filter** (Urdu + English abusive words, `backend/chatPolicy.js`).
+- **Link policy (server-side, strict):** NO links except YouTube video
+  links (youtube.com/watch, youtu.be, shorts — study material). Any other
+  URL (whatsapp.com, chat.whatsapp.com, t.me, bit.ly, any other http(s)
+  link) is REJECTED and Rozgar Bot immediately posts a visible warning in
+  the chat ("Links share karna allowed nahi hai — sirf YouTube video ka
+  link share kar sakte hain"), rate-limited to at most one warning per
+  minute. This bot is a system sender inside the LMS chat — it is NOT the
+  WhatsApp bot; the WhatsApp bridge is a separate phase 2 and is NOT
+  built here.
+- **Deploy needs a database migration first.** Run
+  `supabase/chat_migration.sql` ONCE in the Supabase SQL Editor (project
+  `iswnurrwxqqloncoddry`) — it creates `chat_messages`, `chat_reactions`,
+  `chat_pins`, `chat_mutes`, `chat_settings`. The same tables are also in
+  `supabase/schema.sql` so a fresh setup includes them. The backend also
+  creates the tables on cold start (`initChat()`), but run the migration
+  anyway so the live database is correct before the deploy.
+- **Cache bust:** `frontend/sw.js` cache renamed to `rpu-lms-v3` (was
+  `rpu-lms-v2`) — bump it on any future deploy that changes the app shell.
+- **Tests (local, no live DB):** `backend/test-chatPolicy.js` (link policy,
+  word filter, mentions, stickers) and `backend/test-chat-routes.js`
+  (55 checks against the real Express app with a fake Postgres: login,
+  send, slow mode, mute, announcement mode, blocked link + bot warning,
+  YouTube allowed, bad word, reply, reactions, edit, delete, pin, search,
+  photo, voice, sticker, admin list). Both pass. One real bug found by the
+  tests and fixed: `getChatSettings()` used `+slow || 30`, so slow mode
+  could never be set to 0 (0 silently became 30).
 
 ## Deploy in 5 steps
 
