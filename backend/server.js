@@ -453,7 +453,7 @@ app.get("/api/subjects/:id", authRequired, async (req, res) => {
   });
   lectures.rows.forEach((l) => {
     if (byTopic[l.topic_id]) {
-      byTopic[l.topic_id].lectures.push({ idx: l.idx, title: l.title, duration: l.duration, youtube_id: l.youtube_id });
+      byTopic[l.topic_id].lectures.push({ idx: l.idx, title: l.title, duration: l.duration, youtube_id: l.youtube_id, drive_link: l.drive_link, wistia_link: l.wistia_link, open_date: l.open_date });
     }
   });
   notes.rows.forEach((n) => {
