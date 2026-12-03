@@ -296,6 +296,16 @@
     scheduleData = null;
     attempts = {};
     myResults = [];
+    stopChatPoll();
+    chatMsgMap = {};
+    chatMsgs = [];
+    chatPins = [];
+    chatOldest = null;
+    chatHasMore = false;
+    chatReplyTo = null;
+    chatEditId = null;
+    chatSearchQ = "";
+    chatSearching = false;
   }
   function ensureSchedule() {
     if (scheduleLoaded) return Promise.resolve(scheduleData);
@@ -352,7 +362,7 @@
   }
 
   /* ---------------- navigation ---------------- */
-  var TITLES = { dashboard: "Dashboard", subjects: "My Courses", course: "ASF Preparation", subject: "Course", schedule: "Lecture Schedule", assignments: "Assignments & Tasks", handouts: "Handouts / Downloads", mock: "Full Mock Test", results: "My Results", leaderboard: "Leaderboard", fee: "Account Book — Fee & Admission", help: "Instructions", contact: "Contact Admin", admin: "Admin Panel", quiz: "Quiz" };
+  var TITLES = { dashboard: "Dashboard", subjects: "My Courses", course: "ASF Preparation", subject: "Course", schedule: "Lecture Schedule", assignments: "Assignments & Tasks", handouts: "Handouts / Downloads", mock: "Full Mock Test", results: "My Results", leaderboard: "Leaderboard", chat: "Community Chat", fee: "Account Book — Fee & Admission", help: "Instructions", contact: "Contact Admin", admin: "Admin Panel", quiz: "Quiz" };
 
   $("sideNav").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-nav]");
@@ -386,6 +396,8 @@
   }
 
   function showView(view, arg, fromBack) {
+    // Leaving the chat stops its 5-second refresh.
+    if (view !== "chat") stopChatPoll();
     // The quiz is transient: leaving it never pushes it onto the back stack,
     // so Back from the view a quiz returns to never lands on an empty quiz.
     if (!fromBack && currentView !== view && currentView !== "quiz") {
@@ -410,6 +422,7 @@
       mock: renderMockIntro,
       results: renderResults,
       leaderboard: renderLeaderboard,
+      chat: renderChat,
       fee: renderFee,
       help: renderHelp,
       contact: renderContact,
@@ -1875,7 +1888,7 @@
     var content = $("content");
     content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading admin panel…</p></div>';
     bindBackBar();
-    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings"), apiOrNull("/api/admin/subject-mocks"), apiOrNull("/api/admin/quizzes"), apiOrNull("/api/assignments"), apiOrNull("/api/handouts")]).then(function (res) {
+    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings"), apiOrNull("/api/admin/subject-mocks"), apiOrNull("/api/admin/quizzes"), apiOrNull("/api/assignments"), apiOrNull("/api/handouts"), apiOrNull("/api/admin/chat/settings"), apiOrNull("/api/admin/chat/messages?limit=30")]).then(function (res) {
       var students = res[0] || [];
       var results = res[1] || [];
       var mockSettings = res[2] || {};
@@ -1883,6 +1896,10 @@
       var customQuizzes = res[4] || [];
       var assignments = res[5] || [];
       var handouts = res[6] || [];
+      var chatAdmin = res[7] || {};
+      var chatRecent = res[8] || [];
+      var chatSettingsAdmin = chatAdmin.settings || { announcement_only: false, slow_mode_seconds: 30 };
+      var chatMutes = chatAdmin.mutes || [];
       var maxAtt = mockSettings.mock_max_attempts || 1;
       var html = backBarHTML() + '<div class="section-title"><h3>Admin Panel</h3><span class="chip">' + students.length + " students</span></div>" +
         '<div class="stat-grid three" style="margin-bottom:1rem;">' +
@@ -1904,6 +1921,17 @@
         '<p class="note" style="margin:0 0 0.8rem;">The Full Mock Test stays closed for students until the opening date you set here. Leave the date empty to keep it closed. Students see "Mock test [date] ko open hoga". Each student may take it up to the max attempts you set (default 1).</p>' +
         '<form id="adminMockForm" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;"><input class="input" id="mockOpenDate" type="date" style="max-width:220px;" value="' + esc(mockSettings.mock_open_date || "") + '" /><label style="font-weight:700; font-size:0.9rem;">Max attempts <select class="input" id="mockMaxAtt" style="max-width:90px; display:inline-block; margin-left:0.3rem;"><option value="1"' + (maxAtt === 1 ? " selected" : "") + '>1</option><option value="2"' + (maxAtt === 2 ? " selected" : "") + '>2</option><option value="3"' + (maxAtt === 3 ? " selected" : "") + '>3</option></select></label><button class="btn gold" type="submit">Save</button><button class="btn ghost" type="button" id="mockClearDate">Clear — Keep Closed</button><span style="color:var(--muted); font-size:0.9rem;">' + (mockSettings.mock_open_date ? "Currently opens on " + fmtDate(mockSettings.mock_open_date) + "." : "Currently closed — no opening date set.") + "</span></form>" +
         '<form id="adminMockResetForm" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center; margin-top:0.9rem; border-top:1px solid var(--line); padding-top:0.9rem;"><span style="font-weight:700; font-size:0.9rem;">Reset a student\'s mock attempt:</span><select class="input" id="mockResetStudent" style="max-width:260px;">' + students.filter(function (s) { return s.role !== "admin"; }).map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + " (" + esc(s.username) + ")</option>"; }).join("") + '</select><button class="btn ghost" type="submit">Reset Mock Attempt</button><span style="color:var(--muted); font-size:0.88rem;">Deletes their mock attempt + mock result, so they can take it again.</span></form></div>' +
+        '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.4rem;">Community Chat — Settings &amp; Moderation</h4>' +
+        '<p class="note" style="margin:0 0 0.8rem;">Students chat by username (ID) only — no real names are shown. Links are blocked except YouTube video links; Rozgar Bot warns in the chat when a link is rejected.</p>' +
+        '<form id="adminChatSettingsForm" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;"><label style="font-weight:700; font-size:0.9rem;"><input type="checkbox" id="chatAnnounceOnly"' + (chatSettingsAdmin.announcement_only ? " checked" : "") + ' /> Announcement-only mode (sirf admin likh sakta hai)</label><label style="font-weight:700; font-size:0.9rem;">Slow mode <input class="input" id="chatSlowMode" type="number" min="0" max="300" value="' + (chatSettingsAdmin.slow_mode_seconds != null ? chatSettingsAdmin.slow_mode_seconds : 30) + '" style="max-width:90px; display:inline-block; margin-left:0.3rem;" /> sec</label><button class="btn gold" type="submit">Save</button></form>' +
+        '<form id="adminChatMuteForm" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center; margin-top:0.9rem; border-top:1px solid var(--line); padding-top:0.9rem;"><span style="font-weight:700; font-size:0.9rem;">Mute a student:</span><select class="input" id="chatMuteStudent" style="max-width:240px;">' + students.filter(function (s) { return s.role !== "admin"; }).map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + " (" + esc(s.username) + ")</option>"; }).join("") + '</select><select class="input" id="chatMuteDuration"><option value="1">1 hour</option><option value="6">6 hours</option><option value="24">24 hours</option><option value="168">7 days</option></select><input class="input" id="chatMuteReason" placeholder="Reason (optional)" style="max-width:200px;" /><button class="btn gold" type="submit">Mute</button></form>' +
+        (chatMutes.length ? '<div style="margin-top:0.8rem;">' + chatMutes.map(function (mu) {
+          return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(mu.username) + '</b><span>Muted until ' + new Date(mu.muted_until).toLocaleString() + (mu.reason ? " · " + esc(mu.reason) : "") + "</span></div>" + '<button class="btn small ghost" data-chat-unmute="' + mu.student_id + '">Unmute</button></div>';
+        }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0.8rem 0 0;">Koi student mute nahi hai.</p>') +
+        '<div class="row-head" style="margin-top:1rem;"><h4 style="margin:0;">Recent chat messages</h4></div>' +
+        (chatRecent.length ? '<div style="margin-top:0.8rem;">' + chatRecent.map(function (cm) {
+          return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(cm.display_id) + '</b><span>' + (cm.deleted_at ? "Deleted · " : "") + fmtChatTime(cm.created_at) + " · " + esc(chatReplyPreview(cm)) + "</span></div>" + (cm.deleted_at ? "" : '<button class="btn small ghost" data-chat-del="' + cm.id + '">Delete</button>') + "</div>";
+        }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0.8rem 0 0;">Chat mein abhi koi message nahi hai.</p>') + "</div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><div class="row-head"><h4 style="margin:0;">Subject Mock Tests</h4><button class="btn small gold" id="exportSubMocksCsv">Download CSV</button></div>' +
         '<p class="note" style="margin:0.8rem 0;">Create a mock test for one subject. Questions come from that subject\'s question bank. Leave the date empty to open it at once; choose students or leave it on "All students".</p>' +
         '<form id="adminSubMockForm" class="form-grid"><input class="input" id="smTitle" placeholder="Mock title * (e.g. English Mock Test 1)" required /><select class="input" id="smSubject">' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="smCount" type="number" min="1" max="200" value="10" placeholder="Question count" /><input class="input" id="smDate" type="date" /><select class="input" id="smMaxAtt"><option value="1">Max attempts: 1</option><option value="2">Max attempts: 2</option><option value="3">Max attempts: 3</option></select><select class="input" id="smAssign" multiple size="3" title="Hold Ctrl to select more than one — empty means all students">' + students.filter(function (s) { return s.role !== "admin"; }).map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + " (" + esc(s.username) + ")</option>"; }).join("") + '</select><button class="btn gold" type="submit">Create Subject Mock</button></form>' +
@@ -2062,6 +2090,31 @@
       $("mockClearDate").addEventListener("click", function () {
         api("/api/admin/settings", { method: "POST", body: { mock_open_date: null } }).then(function () { toast("Mock test is closed."); renderAdmin(); }).catch(function (err) { toast(err.message); });
       });
+      // ---- Community Chat: settings, timed mute, moderation ----
+      $("adminChatSettingsForm").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var slow = parseInt($("chatSlowMode").value, 10);
+        if (!Number.isFinite(slow)) slow = 30;
+        api("/api/admin/chat/settings", { method: "POST", body: { announcement_only: $("chatAnnounceOnly").checked, slow_mode_seconds: slow } }).then(function () { toast("Chat settings saved."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+      });
+      $("adminChatMuteForm").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var sid = $("chatMuteStudent").value;
+        if (!sid) { toast("Student select karein."); return; }
+        api("/api/admin/chat/mute", { method: "POST", body: { student_id: sid, duration_hours: parseInt($("chatMuteDuration").value, 10) || 1, reason: $("chatMuteReason").value.trim() } }).then(function (r) { toast(r.username + " muted for " + r.muted_hours + " hour" + (r.muted_hours > 1 ? "s" : "") + "."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+      });
+      content.querySelectorAll("[data-chat-unmute]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          api("/api/admin/chat/mute/" + b.getAttribute("data-chat-unmute"), { method: "DELETE" }).then(function () { toast("Student unmuted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+        });
+      });
+      content.querySelectorAll("[data-chat-del]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          openConfirm("Delete this chat message?", "Yes, Delete", function () {
+            api("/api/chat/messages/" + b.getAttribute("data-chat-del"), { method: "DELETE" }).then(function () { toast("Chat message deleted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
+          });
+        });
+      });
       $("adminMockResetForm").addEventListener("submit", function (e) {
         e.preventDefault();
         var sid = $("mockResetStudent").value;
@@ -2173,6 +2226,580 @@
         });
       });
     });
+  }
+
+  /* ==================== COMMUNITY CHAT ==================== */
+  // One group chat for all students. Identity is the username only — real
+  // names are never shown. Messages refresh by polling every 5 seconds
+  // while this tab is open. Photos and voice notes travel as base64 data
+  // URLs (under 3 MB), the same pattern as the payment-screenshot upload.
+  var STICKERS = [
+    { id: "sticker-laugh", emoji: "😂", label: "Laugh" },
+    { id: "sticker-party", emoji: "🎉", label: "Party" },
+    { id: "sticker-clap", emoji: "👏", label: "Clap" },
+    { id: "sticker-fire", emoji: "🔥", label: "Fire" },
+    { id: "sticker-100", emoji: "💯", label: "100" },
+    { id: "sticker-books", emoji: "📚", label: "Books" },
+    { id: "sticker-pencil", emoji: "✏️", label: "Pencil" },
+    { id: "sticker-trophy", emoji: "🏆", label: "Trophy" },
+    { id: "sticker-png-trophy", img: "assets/stickers/trophy.png", label: "Trophy" },
+    { id: "sticker-png-books", img: "assets/stickers/books.png", label: "Books" },
+    { id: "sticker-png-thumbsup", img: "assets/stickers/thumbs-up.png", label: "Thumbs up" },
+    { id: "sticker-png-cap", img: "assets/stickers/graduation-cap.png", label: "Graduation cap" },
+  ];
+  var REACTION_EMOJIS = ["👍", "❤️", "😂", "🙏", "😮", "😢", "🔥", "👏", "🎉", "💯"];
+  var EMOJI_KEYBOARD = ["😀", "😁", "😂", "😃", "😄", "😅", "😆", "😉", "😊", "😍", "😎", "😐", "😒", "😔", "😕", "😘", "😜", "😞", "😢", "😭", "😮", "😰", "😳", "😴", "🙏", "👍", "👎", "👏", "💪", "✌️", "❤️", "💔", "🔥", "⭐", "🎉", "🎊", "💯", "✅", "📖", "📝", "✏️", "💡", "🚀", "🏆", "🎓", "🏫", "🇵🇰", "🇵🇸"];
+  var chatTimer = null;
+  var chatMsgMap = {};   // id -> message (latest copy of every loaded message)
+  var chatMsgs = [];     // chatMsgMap values, oldest first
+  var chatPins = [];
+  var chatSettings = { announcement_only: false, slow_mode_seconds: 30 };
+  var chatMutedUntil = null;
+  var chatOldest = null; // {created_at, id} of the oldest loaded message
+  var chatHasMore = false;
+  var chatReplyTo = null;
+  var chatEditId = null;
+  var chatSearchQ = "";
+  var chatSearching = false;
+  var chatMediaRecorder = null;
+  var chatVoiceChunks = [];
+  var chatVoiceTimer = null;
+  var chatVoiceSeconds = 0;
+  var chatVoiceStream = null;
+
+  function stopChatPoll() {
+    if (chatTimer) { clearInterval(chatTimer); chatTimer = null; }
+  }
+  function startChatPoll() {
+    stopChatPoll();
+    chatTimer = setInterval(function () { if (!chatSearching && currentView === "chat") loadChat(false); }, 5000);
+  }
+  function stickerById(id) {
+    return STICKERS.filter(function (s) { return s.id === id; })[0] || null;
+  }
+  function syncChatMsgs() {
+    chatMsgs = Object.keys(chatMsgMap).map(function (id) { return chatMsgMap[id]; })
+      .sort(function (a, b) { return new Date(a.created_at) - new Date(b.created_at); });
+    chatOldest = chatMsgs.length ? { created_at: chatMsgs[0].created_at, id: chatMsgs[0].id } : null;
+  }
+  // Merge a fresh page of messages into the map. On a "latest" page, a
+  // message that is newer than the oldest message in the page but missing
+  // from it was deleted — drop it. An "older" page (load-more) only adds
+  // messages; it never prunes, because the newest messages are not in it.
+  function mergeChatMessages(list, isLatest) {
+    var seen = {};
+    list.forEach(function (m) { seen[m.id] = true; chatMsgMap[m.id] = m; });
+    if (isLatest && list.length) {
+      var oldest = new Date(list[0].created_at).getTime();
+      Object.keys(chatMsgMap).forEach(function (id) {
+        var m = chatMsgMap[id];
+        if (new Date(m.created_at).getTime() >= oldest && !seen[id]) delete chatMsgMap[id];
+      });
+    }
+    syncChatMsgs();
+  }
+  function fmtChatTime(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    var today = new Date();
+    var sameDay = d.toDateString() === today.toDateString();
+    var t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return sameDay ? t : d.toLocaleDateString() + " " + t;
+  }
+  function chatReplyPreview(r) {
+    if (!r) return "";
+    if (r.kind === "photo") return "📷 Photo";
+    if (r.kind === "voice") return "🎤 Voice note";
+    if (r.kind === "sticker") {
+      var st = stickerById(r.body);
+      return st ? "Sticker: " + st.label : "Sticker";
+    }
+    var b = String(r.body || "");
+    return b.length > 60 ? b.slice(0, 60) + "…" : b;
+  }
+  // Message body HTML. Text is escaped first; then @mentions are
+  // highlighted and YouTube links (the only links the server allows)
+  // become clickable. Other URLs never arrive — the server rejects them.
+  function chatBodyHTML(m) {
+    if (m.kind === "sticker") {
+      var st = stickerById(m.body);
+      if (!st) return '<span class="chat-sticker">' + esc(m.body) + "</span>";
+      return st.img
+        ? '<img class="chat-sticker-img" src="' + esc(st.img) + '" alt="' + esc(st.label) + '" />'
+        : '<span class="chat-sticker">' + st.emoji + "</span>";
+    }
+    if (m.kind === "photo") {
+      return '<a href="' + esc(m.media_data) + '" target="_blank" rel="noopener"><img class="chat-photo" src="' + esc(m.media_data) + '" alt="Photo" /></a>';
+    }
+    if (m.kind === "voice") {
+      return '<audio class="chat-audio" controls preload="none" src="' + esc(m.media_data) + '"></audio>';
+    }
+    var h = esc(m.body || "");
+    // @admin / @username — the @ must start a token, so an email address
+    // like test@example.com is not highlighted as a mention.
+    h = h.replace(/(^|[\s(])@([A-Za-z0-9._-]*[A-Za-z0-9_-])/g, '$1<span class="chat-mention">@$2</span>');
+    h = h.replace(/https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)[^\s<>"']+/gi, function (u) {
+      return '<a href="' + u + '" target="_blank" rel="noopener">' + u + "</a>";
+    });
+    return h;
+  }
+  function chatMsgHTML(m) {
+    var isBot = m.sender_type === "bot";
+    var isAdminMsg = m.sender_type === "admin";
+    var canEdit = m.mine && m.kind === "text" && (Date.now() - new Date(m.created_at).getTime() < 10 * 60 * 1000);
+    var cls = "chat-msg" + (m.mine ? " mine" : "") + (isBot ? " bot" : "");
+    var avatar = isBot ? "🤖" : esc((m.display_id || "?").charAt(0).toUpperCase());
+    var badge = isAdminMsg ? ' <span class="chip gold">Admin</span>' : (isBot ? ' <span class="chip gold">Bot</span>' : "");
+    var html = '<div class="' + cls + '" data-msg="' + m.id + '">' +
+      '<div class="chat-avatar">' + avatar + "</div>" +
+      '<div class="chat-msg-in">' +
+      '<div class="chat-meta"><b>' + esc(m.display_id) + "</b>" + badge + '<span class="chat-time">' + fmtChatTime(m.created_at) + "</span>" + (m.pinned ? ' <span class="chip">📌 Pinned</span>' : "") + "</div>";
+    if (m.reply_to) {
+      html += '<div class="chat-reply-quote"><b>' + esc(m.reply_to.display_id || "") + "</b> " + esc(chatReplyPreview(m.reply_to)) + "</div>";
+    }
+    html += '<div class="chat-body">' + chatBodyHTML(m) + "</div>";
+    if (m.edited_at) html += '<span class="chat-edited">(edited)</span>';
+    if (m.reactions && m.reactions.length) {
+      html += '<div class="chat-reactions">' + m.reactions.map(function (r) {
+        return '<button class="chat-reaction' + (r.mine ? " mine" : "") + '" data-react="' + m.id + '" data-emoji="' + r.emoji + '">' + r.emoji + " " + r.count + "</button>";
+      }).join("") + "</div>";
+    }
+    html += '<div class="chat-actions">' +
+      '<button class="chat-act" data-reply="' + m.id + '">Reply</button>' +
+      '<button class="chat-act" data-reactpick="' + m.id + '">😊 React</button>';
+    if (canEdit) html += '<button class="chat-act" data-edit="' + m.id + '">Edit</button>';
+    if (m.mine || (session && session.role === "admin")) html += '<button class="chat-act" data-del="' + m.id + '">Delete</button>';
+    if (session && session.role === "admin") html += '<button class="chat-act" data-pin="' + m.id + '">' + (m.pinned ? "Unpin" : "Pin") + "</button>";
+    html += "</div>";
+    html += '<div class="chat-react-picker hidden" data-picker="' + m.id + '">' + REACTION_EMOJIS.map(function (e) {
+      return '<button class="chat-react-pick" data-react="' + m.id + '" data-emoji="' + e + '">' + e + "</button>";
+    }).join("") + "</div>";
+    html += "</div></div>";
+    return html;
+  }
+  function chatListAtBottom() {
+    var list = $("chatList");
+    if (!list) return true;
+    return list.scrollTop + list.clientHeight >= list.scrollHeight - 90;
+  }
+  function scrollChatBottom() {
+    var list = $("chatList");
+    if (list) list.scrollTop = list.scrollHeight;
+  }
+  function renderChatList() {
+    var list = $("chatList");
+    if (!list) return;
+    var atBottom = chatListAtBottom();
+    if (!chatMsgs.length) {
+      list.innerHTML = '<div class="card empty" style="margin:0.8rem;"><h3 style="margin:0 0 0.4rem; color:var(--ink);">No messages yet</h3><p style="margin:0;">Say Assalam o Alaikum — start the conversation. Sirf study ki baatein, aur YouTube video ke links ke ilawa koi link allowed nahi hai.</p></div>';
+    } else {
+      list.innerHTML = chatMsgs.map(chatMsgHTML).join("");
+    }
+    var more = $("chatMore");
+    if (more) {
+      more.innerHTML = (!chatSearching && chatHasMore)
+        ? '<button class="btn small ghost" id="chatLoadMore">Load older messages</button>'
+        : "";
+      var lm = $("chatLoadMore");
+      if (lm) lm.addEventListener("click", loadChatOlder);
+    }
+    if (atBottom) scrollChatBottom();
+  }
+  function renderChatPins() {
+    var bar = $("chatPinBar");
+    if (!bar) return;
+    if (!chatPins.length) { bar.innerHTML = ""; return; }
+    bar.innerHTML = '<div class="card chat-pin-bar">' + chatPins.map(function (m) {
+      return '<div class="chat-pin-item"><span>📌</span><div><b>' + esc(m.display_id) + "</b> " + esc(chatReplyPreview(m)) + "</div></div>";
+    }).join("") + "</div>";
+  }
+  function loadChatPins() {
+    apiOrNull("/api/chat/pins").then(function (pins) {
+      chatPins = pins || [];
+      renderChatPins();
+    });
+  }
+  function loadChat(initial) {
+    if (chatSearching) return;
+    apiOrNull("/api/chat/messages").then(function (j) {
+      if (!j || !j.messages) return;
+      chatSettings = j.settings || chatSettings;
+      chatMutedUntil = j.muted_until || null;
+      mergeChatMessages(j.messages, true);
+      chatHasMore = !!j.has_more;
+      renderChatList();
+      updateChatComposerState();
+    });
+  }
+  function loadChatOlder() {
+    if (!chatOldest || !chatHasMore) return;
+    var list = $("chatList");
+    var oldHeight = list ? list.scrollHeight : 0;
+    var oldTop = list ? list.scrollTop : 0;
+    apiOrNull("/api/chat/messages?before=" + encodeURIComponent(chatOldest.created_at) + "&before_id=" + chatOldest.id).then(function (j) {
+      if (!j || !j.messages) return;
+      mergeChatMessages(j.messages, false);
+      chatHasMore = !!j.has_more;
+      renderChatList();
+      // Keep the view anchored where it was (older messages loaded above).
+      if (list) list.scrollTop = oldTop + (list.scrollHeight - oldHeight);
+    });
+  }
+  function loadChatSearch(q) {
+    chatSearchQ = q;
+    chatSearching = true;
+    stopChatPoll();
+    var list = $("chatList");
+    if (list) list.innerHTML = skeletonHTML(3);
+    var more = $("chatMore");
+    if (more) more.innerHTML = "";
+    apiOrNull("/api/chat/messages?q=" + encodeURIComponent(q)).then(function (j) {
+      if (!j || !j.messages) return;
+      var box = $("chatList");
+      if (!box) return;
+      if (!j.messages.length) {
+        box.innerHTML = '<div class="card empty" style="margin:0.8rem;"><p style="margin:0;">"' + esc(q) + '" — koi message nahi mila.</p></div>';
+      } else {
+        box.innerHTML = j.messages.map(chatMsgHTML).join("");
+      }
+      var back = $("chatSearchClear");
+      if (back) back.classList.remove("hidden");
+    });
+  }
+  function backToChatLive() {
+    chatSearching = false;
+    chatSearchQ = "";
+    var inp = $("chatSearchInput");
+    if (inp) inp.value = "";
+    var back = $("chatSearchClear");
+    if (back) back.classList.add("hidden");
+    loadChat(true);
+    startChatPoll();
+  }
+  function updateChatComposerState() {
+    var input = $("chatInput"), send = $("chatSendBtn"), note = $("chatComposerNote");
+    if (!input || !send) return;
+    var isAdmin = session && session.role === "admin";
+    var muted = chatMutedUntil && new Date(chatMutedUntil).getTime() > Date.now();
+    var announce = chatSettings.announcement_only && !isAdmin;
+    input.disabled = !!(muted || announce);
+    send.disabled = !!(muted || announce);
+    if (!note) return;
+    if (announce) note.textContent = "Announcement mode on hai — sirf admin message kar sakta hai.";
+    else if (muted) note.textContent = "Aap ko " + new Date(chatMutedUntil).toLocaleString() + " tak restrict kiya gaya hai. Aap chat parh sakte hain, likh nahi sakte.";
+    else if (chatSettings.slow_mode_seconds > 0) note.textContent = "Slow mode: " + chatSettings.slow_mode_seconds + " second mein sirf 1 message. Links allowed nahi hain — sirf YouTube video ka link share kar sakte hain.";
+    else note.textContent = "Links allowed nahi hain — sirf YouTube video ka link share kar sakte hain.";
+  }
+  function cancelChatReply() {
+    chatReplyTo = null;
+    var bar = $("chatReplyBar");
+    if (bar) { bar.innerHTML = ""; bar.classList.add("hidden"); }
+  }
+  function cancelChatEdit() {
+    chatEditId = null;
+    var bar = $("chatEditBar");
+    if (bar) { bar.innerHTML = ""; bar.classList.add("hidden"); }
+    var input = $("chatInput");
+    if (input) input.value = "";
+  }
+  function sendChatMessage() {
+    var input = $("chatInput");
+    if (!input) return;
+    var text = input.value.trim();
+    if (!text) { toast("Message likhein."); return; }
+    if (chatEditId) {
+      api("/api/chat/messages/" + chatEditId, { method: "PATCH", body: { body: text } }).then(function (m) {
+        chatMsgMap[m.id] = m;
+        syncChatMsgs();
+        renderChatList();
+        cancelChatEdit();
+        toast("Message edited.");
+      }).catch(function (err) { toast(err.message); });
+      return;
+    }
+    var body = { body: text };
+    if (chatReplyTo) body.reply_to_id = chatReplyTo.id;
+    api("/api/chat/messages", { method: "POST", body: body }).then(function (m) {
+      chatMsgMap[m.id] = m;
+      syncChatMsgs();
+      renderChatList();
+      scrollChatBottom();
+      input.value = "";
+      cancelChatReply();
+      loadChat(false);
+    }).catch(function (err) { toast(err.message); });
+  }
+  function sendChatSticker(stickerId) {
+    api("/api/chat/messages", { method: "POST", body: { kind: "sticker", body: stickerId } }).then(function (m) {
+      chatMsgMap[m.id] = m;
+      syncChatMsgs();
+      renderChatList();
+      scrollChatBottom();
+      loadChat(false);
+    }).catch(function (err) { toast(err.message); });
+  }
+  function sendChatPhoto(file) {
+    if (!file) return;
+    if (file.size > 3 * 1024 * 1024) { toast("Photo 3 MB se bari hai."); return; }
+    if (file.type.indexOf("image/") !== 0) { toast("Sirf image upload kar sakte hain."); return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      api("/api/chat/messages", { method: "POST", body: { kind: "photo", media_data: reader.result } }).then(function (m) {
+        chatMsgMap[m.id] = m;
+        syncChatMsgs();
+        renderChatList();
+        scrollChatBottom();
+        loadChat(false);
+      }).catch(function (err) { toast(err.message); });
+    };
+    reader.onerror = function () { toast("Photo parhi nahi ja saki."); };
+    reader.readAsDataURL(file);
+  }
+  function stopChatVoiceTracks() {
+    if (chatVoiceStream) {
+      chatVoiceStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+      chatVoiceStream = null;
+    }
+  }
+  function stopChatVoice(send) {
+    if (chatVoiceTimer) { clearInterval(chatVoiceTimer); chatVoiceTimer = null; }
+    var bar = $("chatVoiceBar");
+    if (bar) bar.classList.add("hidden");
+    if (chatMediaRecorder && chatMediaRecorder.state !== "inactive") {
+      if (send === false) chatMediaRecorder.onstop = null;
+      try { chatMediaRecorder.stop(); } catch (e) {}
+    }
+    stopChatVoiceTracks();
+  }
+  function startChatVoice() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast("Is browser mein voice recording support nahi hai.");
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      chatVoiceStream = stream;
+      chatVoiceChunks = [];
+      var mr = new MediaRecorder(stream);
+      chatMediaRecorder = mr;
+      mr.ondataavailable = function (e) { if (e.data && e.data.size) chatVoiceChunks.push(e.data); };
+      mr.onstop = function () {
+        stopChatVoiceTracks();
+        var blob = new Blob(chatVoiceChunks, { type: mr.mimeType || "audio/webm" });
+        if (!blob.size) { toast("Voice note khali hai."); return; }
+        if (blob.size > 3 * 1024 * 1024) { toast("Voice note 3 MB se bara hai — chhota record karein (max 2 minute)."); return; }
+        var reader = new FileReader();
+        reader.onload = function () {
+          api("/api/chat/messages", { method: "POST", body: { kind: "voice", media_data: reader.result } }).then(function (m) {
+            chatMsgMap[m.id] = m;
+            syncChatMsgs();
+            renderChatList();
+            scrollChatBottom();
+            loadChat(false);
+          }).catch(function (err) { toast(err.message); });
+        };
+        reader.readAsDataURL(blob);
+      };
+      mr.start();
+      chatVoiceSeconds = 0;
+      var bar = $("chatVoiceBar");
+      if (bar) bar.classList.remove("hidden");
+      var tv = $("chatVoiceTime");
+      if (tv) tv.textContent = "00:00";
+      chatVoiceTimer = setInterval(function () {
+        chatVoiceSeconds++;
+        var t2 = $("chatVoiceTime");
+        if (t2) t2.textContent = fmtTime(chatVoiceSeconds);
+        if (chatVoiceSeconds >= 120) stopChatVoice(true);
+      }, 1000);
+    }).catch(function () { toast("Microphone ki permission nahi mili."); });
+  }
+  function bindChatComposer() {
+    var input = $("chatInput");
+    var send = $("chatSendBtn");
+    if (send) send.addEventListener("click", sendChatMessage);
+    if (input) input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChatMessage(); }
+    });
+    var emojiBtn = $("chatEmojiBtn"), stickerBtn = $("chatStickerBtn");
+    var emojiPanel = $("chatEmojiPanel"), stickerPanel = $("chatStickerPanel");
+    if (emojiPanel) {
+      emojiPanel.innerHTML = EMOJI_KEYBOARD.map(function (e) {
+        return '<button class="chat-emoji" data-emoji="' + e + '">' + e + "</button>";
+      }).join("");
+      emojiPanel.addEventListener("click", function (e) {
+        var b = e.target.closest("[data-emoji]");
+        if (!b || !input) return;
+        input.value += b.getAttribute("data-emoji");
+        input.focus();
+      });
+    }
+    if (stickerPanel) {
+      stickerPanel.innerHTML = STICKERS.map(function (s) {
+        return '<button class="chat-sticker-btn" data-sticker="' + s.id + '" title="' + esc(s.label) + '">' +
+          (s.img ? '<img src="' + esc(s.img) + '" alt="' + esc(s.label) + '" />' : '<span>' + s.emoji + "</span>") + "</button>";
+      }).join("");
+      stickerPanel.addEventListener("click", function (e) {
+        var b = e.target.closest("[data-sticker]");
+        if (!b) return;
+        sendChatSticker(b.getAttribute("data-sticker"));
+        stickerPanel.classList.add("hidden");
+      });
+    }
+    if (emojiBtn && emojiPanel) emojiBtn.addEventListener("click", function () {
+      emojiPanel.classList.toggle("hidden");
+      if (stickerPanel) stickerPanel.classList.add("hidden");
+    });
+    if (stickerBtn && stickerPanel) stickerBtn.addEventListener("click", function () {
+      stickerPanel.classList.toggle("hidden");
+      if (emojiPanel) emojiPanel.classList.add("hidden");
+    });
+    var photoBtn = $("chatPhotoBtn"), photoInput = $("chatPhotoInput");
+    if (photoBtn && photoInput) {
+      photoBtn.addEventListener("click", function () { photoInput.click(); });
+      photoInput.addEventListener("change", function () {
+        var f = photoInput.files && photoInput.files[0];
+        photoInput.value = "";
+        sendChatPhoto(f);
+      });
+    }
+    var voiceBtn = $("chatVoiceBtn");
+    if (voiceBtn) voiceBtn.addEventListener("click", function () {
+      if (chatMediaRecorder && chatMediaRecorder.state === "recording") stopChatVoice(true);
+      else startChatVoice();
+    });
+    var voiceStop = $("chatVoiceStop"), voiceCancel = $("chatVoiceCancel");
+    if (voiceStop) voiceStop.addEventListener("click", function () { stopChatVoice(true); });
+    if (voiceCancel) voiceCancel.addEventListener("click", function () { stopChatVoice(false); });
+  }
+  function bindChatSearch() {
+    var btn = $("chatSearchBtn"), inp = $("chatSearchInput"), back = $("chatSearchClear");
+    if (btn && inp) {
+      btn.addEventListener("click", function () {
+        var q = inp.value.trim();
+        if (!q) { backToChatLive(); return; }
+        loadChatSearch(q);
+      });
+      inp.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); btn.click(); }
+      });
+    }
+    if (back) back.addEventListener("click", backToChatLive);
+  }
+  function bindChatList() {
+    var list = $("chatList");
+    if (!list) return;
+    list.addEventListener("click", function (e) {
+      var replyBtn = e.target.closest("[data-reply]");
+      if (replyBtn) {
+        var m = chatMsgMap[replyBtn.getAttribute("data-reply")];
+        if (!m) return;
+        chatReplyTo = m;
+        var bar = $("chatReplyBar");
+        if (bar) {
+          bar.innerHTML = '<span>Replying to <b>' + esc(m.display_id) + "</b>: " + esc(chatReplyPreview(m)) + '</span> <button class="chat-act" id="chatReplyCancel">Cancel</button>';
+          bar.classList.remove("hidden");
+          var c = $("chatReplyCancel");
+          if (c) c.addEventListener("click", cancelChatReply);
+        }
+        var inp = $("chatInput");
+        if (inp) inp.focus();
+        return;
+      }
+      var pickBtn = e.target.closest("[data-reactpick]");
+      if (pickBtn) {
+        var id = pickBtn.getAttribute("data-reactpick");
+        list.querySelectorAll("[data-picker]").forEach(function (p) {
+          if (p.getAttribute("data-picker") === id) p.classList.toggle("hidden");
+          else p.classList.add("hidden");
+        });
+        return;
+      }
+      var reactBtn = e.target.closest("[data-react]");
+      if (reactBtn) {
+        var rid = reactBtn.getAttribute("data-react");
+        var emoji = reactBtn.getAttribute("data-emoji");
+        api("/api/chat/messages/" + rid + "/react", { method: "POST", body: { emoji: emoji } }).then(function (j) {
+          if (chatMsgMap[rid]) {
+            chatMsgMap[rid].reactions = j.reactions || [];
+            renderChatList();
+          }
+        }).catch(function (err) { toast(err.message); });
+        return;
+      }
+      var editBtn = e.target.closest("[data-edit]");
+      if (editBtn) {
+        var em = chatMsgMap[editBtn.getAttribute("data-edit")];
+        if (!em) return;
+        chatEditId = em.id;
+        var bar2 = $("chatEditBar");
+        if (bar2) {
+          bar2.innerHTML = '<span>Editing your message (10 minute ke andar)</span> <button class="chat-act" id="chatEditCancel">Cancel</button>';
+          bar2.classList.remove("hidden");
+          var c2 = $("chatEditCancel");
+          if (c2) c2.addEventListener("click", cancelChatEdit);
+        }
+        var inp2 = $("chatInput");
+        if (inp2) { inp2.value = em.body || ""; inp2.focus(); }
+        return;
+      }
+      var delBtn = e.target.closest("[data-del]");
+      if (delBtn) {
+        var did = delBtn.getAttribute("data-del");
+        openConfirm("Delete this message?", "Yes, Delete", function () {
+          api("/api/chat/messages/" + did, { method: "DELETE" }).then(function () {
+            delete chatMsgMap[did];
+            syncChatMsgs();
+            renderChatList();
+            loadChatPins();
+            toast("Message deleted.");
+          }).catch(function (err) { toast(err.message); });
+        });
+        return;
+      }
+      var pinBtn = e.target.closest("[data-pin]");
+      if (pinBtn) {
+        var pid = pinBtn.getAttribute("data-pin");
+        var isPinned = chatMsgMap[pid] && chatMsgMap[pid].pinned;
+        api("/api/chat/messages/" + pid + "/pin", { method: isPinned ? "DELETE" : "POST" }).then(function () {
+          loadChatPins();
+          loadChat(false);
+        }).catch(function (err) { toast(err.message); });
+        return;
+      }
+    });
+  }
+  function renderChat() {
+    var content = $("content");
+    content.innerHTML = backBarHTML() + '<div class="section-title"><h3>Community Chat</h3><span class="chip">Students group</span></div>' +
+      '<div id="chatPinBar"></div>' +
+      '<div class="card chat-wrap">' +
+      '<div class="chat-search"><input class="input" id="chatSearchInput" placeholder="Purane messages search karein…" value="' + esc(chatSearchQ) + '" /><button class="btn small ghost" id="chatSearchBtn">Search</button><button class="btn small ghost hidden" id="chatSearchClear">Back to chat</button></div>' +
+      '<div id="chatList" class="chat-list">' + skeletonHTML(3) + "</div>" +
+      '<div id="chatMore" style="text-align:center; padding:0.4rem 0 0.8rem;"></div>' +
+      '<div class="chat-composer" id="chatComposer">' +
+      '<div id="chatReplyBar" class="chat-context-bar hidden"></div>' +
+      '<div id="chatEditBar" class="chat-context-bar hidden"></div>' +
+      '<div class="chat-tools">' +
+      '<button class="chat-tool-btn" id="chatEmojiBtn" title="Emoji">😊</button>' +
+      '<button class="chat-tool-btn" id="chatStickerBtn" title="Stickers">🎨</button>' +
+      '<button class="chat-tool-btn" id="chatPhotoBtn" title="Photo">📷</button>' +
+      '<button class="chat-tool-btn" id="chatVoiceBtn" title="Voice note">🎤</button>' +
+      '<input class="input" id="chatInput" placeholder="Message likhein…" autocomplete="off" maxlength="2000" />' +
+      '<button class="btn gold small" id="chatSendBtn">Send</button>' +
+      "</div>" +
+      '<div id="chatEmojiPanel" class="chat-panel hidden"></div>' +
+      '<div id="chatStickerPanel" class="chat-panel hidden"></div>' +
+      '<div id="chatVoiceBar" class="chat-voice-bar hidden"><span class="chat-rec-dot"></span><span id="chatVoiceTime">00:00</span><span style="color:var(--muted); font-size:0.88rem;">Recording… max 2 minute</span><button class="btn small gold" id="chatVoiceStop">Stop &amp; Send</button><button class="btn small ghost" id="chatVoiceCancel">Cancel</button></div>' +
+      '<input type="file" id="chatPhotoInput" accept="image/*" class="hidden" />' +
+      '<p class="note" id="chatComposerNote" style="margin:0.5rem 0 0;"></p>' +
+      "</div></div>";
+    bindBackBar();
+    loadChatPins();
+    loadChat(true);
+    startChatPoll();
+    bindChatComposer();
+    bindChatSearch();
+    bindChatList();
   }
 
   function downloadCsv(filename, rows) {
