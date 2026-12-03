@@ -7,7 +7,7 @@
 // forever — that is what hid the 2 Dec 2026 delete fix from the live
 // retest (old app.js kept running after deploy). Bump the number, deploy,
 // and the new worker installs, caches fresh files and deletes this one.
-var CACHE = "rpu-lms-v2";
+var CACHE = "rpu-lms-v3";
 var SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -18,7 +18,11 @@ var SHELL = [
   "/assets/hero.jpg",
   "/assets/asf.jpg",
   "/assets/icon-192.png",
-  "/assets/icon-512.png"
+  "/assets/icon-512.png",
+  "/assets/stickers/trophy.png",
+  "/assets/stickers/books.png",
+  "/assets/stickers/thumbs-up.png",
+  "/assets/stickers/graduation-cap.png"
 ];
 // NOTE: "/index.html" is deliberately NOT in this list. Vercel's cleanUrls
 // redirects /index.html to / (HTTP 308), and cache.addAll fails the whole
