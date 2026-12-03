@@ -25,6 +25,7 @@ const store = {
   chat_reactions: [],
   chat_pins: [],
   chat_mutes: [],
+  chat_hidden: [],
   chat_settings: { announcement_only: false, slow_mode_seconds: 30 },
 };
 
@@ -155,20 +156,29 @@ const fakeDb = {
     if (/SELECT id, display_id, body, kind FROM chat_messages WHERE id = ANY/.test(t)) {
       return { rows: store.chat_messages.filter((m) => params[0].includes(m.id)).map((m) => ({ id: m.id, display_id: m.display_id, body: m.body, kind: m.kind })) };
     }
-    // message lists
+    // message lists (v2: every list excludes messages the requester hid)
     if (/SELECT \* FROM chat_messages WHERE deleted_at IS NULL AND body ILIKE \$1/.test(t)) {
       const q = String(params[0]).replace(/%/g, "").toLowerCase();
-      const rows = store.chat_messages.filter((m) => !m.deleted_at && m.body.toLowerCase().includes(q)).sort(cmpDesc).slice(0, params[1]);
+      const hidden = new Set(store.chat_hidden.filter((h) => h.student_id === params[1]).map((h) => h.message_id));
+      const rows = store.chat_messages.filter((m) => !m.deleted_at && !hidden.has(m.id) && m.body.toLowerCase().includes(q)).sort(cmpDesc).slice(0, params[2]);
       return { rows };
     }
     if (/SELECT \* FROM chat_messages WHERE deleted_at IS NULL AND \(created_at, id\) </.test(t)) {
+      const hidden = new Set(store.chat_hidden.filter((h) => h.student_id === params[2]).map((h) => h.message_id));
       const rows = store.chat_messages
-        .filter((m) => !m.deleted_at && (new Date(m.created_at) < new Date(params[0]) || (new Date(m.created_at).getTime() === new Date(params[0]).getTime() && m.id < params[1])))
-        .sort(cmpDesc).slice(0, params[2]);
+        .filter((m) => !m.deleted_at && !hidden.has(m.id) && (new Date(m.created_at) < new Date(params[0]) || (new Date(m.created_at).getTime() === new Date(params[0]).getTime() && m.id < params[1])))
+        .sort(cmpDesc).slice(0, params[3]);
       return { rows };
     }
-    if (/SELECT \* FROM chat_messages WHERE deleted_at IS NULL ORDER BY created_at DESC/.test(t)) {
-      const rows = store.chat_messages.filter((m) => !m.deleted_at).sort(cmpDesc).slice(0, params[0]);
+    if (/SELECT \* FROM chat_messages WHERE deleted_at IS NULL AND id NOT IN \(SELECT message_id FROM chat_hidden WHERE student_id = \$1\) AND body ~\* \$2/.test(t)) {
+      const hidden = new Set(store.chat_hidden.filter((h) => h.student_id === params[0]).map((h) => h.message_id));
+      const re = new RegExp(params[1], "i");
+      const rows = store.chat_messages.filter((m) => !m.deleted_at && !hidden.has(m.id) && re.test(m.body)).sort(cmpDesc).slice(0, 50);
+      return { rows };
+    }
+    if (/SELECT \* FROM chat_messages WHERE deleted_at IS NULL AND id NOT IN \(SELECT message_id FROM chat_hidden WHERE student_id = \$1\) ORDER BY created_at DESC/.test(t)) {
+      const hidden = new Set(store.chat_hidden.filter((h) => h.student_id === params[0]).map((h) => h.message_id));
+      const rows = store.chat_messages.filter((m) => !m.deleted_at && !hidden.has(m.id)).sort(cmpDesc).slice(0, params[1]);
       return { rows };
     }
     if (/SELECT \* FROM chat_messages ORDER BY created_at DESC/.test(t)) {
@@ -176,9 +186,10 @@ const fakeDb = {
       return { rows };
     }
     if (/SELECT m\.\* FROM chat_messages m JOIN chat_pins p/.test(t)) {
+      const hidden = new Set(store.chat_hidden.filter((h) => h.student_id === params[0]).map((h) => h.message_id));
       const rows = store.chat_pins
         .map((p) => store.chat_messages.find((m) => m.id === p.message_id))
-        .filter((m) => m && !m.deleted_at)
+        .filter((m) => m && !m.deleted_at && !hidden.has(m.id))
         .sort((a, b) => {
           const pa = store.chat_pins.find((p) => p.message_id === a.id);
           const pb = store.chat_pins.find((p) => p.message_id === b.id);
@@ -207,7 +218,13 @@ const fakeDb = {
       });
       return { rows: Object.values(counts).sort((a, b) => b.c - a.c) };
     }
-    // delete / edit
+    // delete / edit / hide-for-me
+    if (/INSERT INTO chat_hidden/.test(t)) {
+      if (!store.chat_hidden.find((h) => h.message_id === params[0] && h.student_id === params[1])) {
+        store.chat_hidden.push({ message_id: params[0], student_id: params[1], created_at: now() });
+      }
+      return { rows: [], rowCount: 1 };
+    }
     if (/UPDATE chat_messages SET deleted_at = now\(\) WHERE id = \$1/.test(t)) {
       const m = byId(store.chat_messages, params[0]);
       if (m) m.deleted_at = now();
@@ -421,6 +438,52 @@ async function call(method, path, token, body) {
     ok("admin list includes deleted messages", r.status === 200 && r.body.filter((m) => m.deleted_at).length >= 2);
     r = await call("GET", "/api/admin/chat/messages", s1Tok);
     ok("student cannot open admin chat list", r.status === 403);
+
+    // Mentions: messages where I was @mentioned, newest first (v2)
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "@nauman ye wala samjha do" });
+    ok("post a mention of nauman", r.status === 201);
+    const msgA = r.body.id;
+    r = await call("POST", "/api/chat/messages", s2Tok, { body: "Hello @muqaddas, dobara batao" });
+    ok("post a mention of muqaddas", r.status === 201);
+    const msgB = r.body.id;
+    r = await call("GET", "/api/chat/mentions", s1Tok);
+    ok("mentions for muqaddas lists only her mentions", r.status === 200 && r.body.length === 1 && r.body[0].id === msgB);
+    r = await call("GET", "/api/chat/mentions", s2Tok);
+    ok("mentions for nauman lists only his mentions", r.status === 200 && r.body.length === 1 && r.body[0].id === msgA);
+    r = await call("GET", "/api/chat/mentions", adminTok);
+    ok("mentions for admin lists @admin messages", r.status === 200 && r.body.some((m) => m.id === msg1) && r.body.every((m) => /@admin/i.test(m.body)));
+    r = await call("GET", "/api/chat/mentions", null);
+    ok("mentions need login", r.status === 401);
+
+    // Delete for me: hidden only for the hider, still visible to everyone else (v2)
+    r = await call("POST", "/api/chat/messages/" + msgB + "/hide", s1Tok);
+    ok("hide for me works", r.status === 200 && r.body.ok === true);
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    ok("hidden message gone from my chat", r.body.messages.filter((m) => m.id === msgB).length === 0);
+    r = await call("GET", "/api/chat/messages", s2Tok);
+    ok("hidden message still visible to others", r.body.messages.filter((m) => m.id === msgB).length === 1);
+    r = await call("GET", "/api/chat/mentions", s1Tok);
+    ok("hidden message gone from my mentions", r.body.filter((m) => m.id === msgB).length === 0);
+    r = await call("POST", "/api/chat/messages/" + msgB + "/hide", s1Tok);
+    ok("hide again is idempotent", r.status === 200);
+    r = await call("POST", "/api/chat/messages/" + msg2 + "/hide", s1Tok);
+    ok("cannot hide a deleted message", r.status === 404);
+    r = await call("POST", "/api/chat/messages/00000000-0000-4000-8000-000000000099/hide", s1Tok);
+    ok("cannot hide a missing message", r.status === 404);
+
+    // Pins respect hide-for-me too (v2)
+    r = await call("POST", "/api/chat/messages/" + msgA + "/pin", adminTok);
+    ok("admin pins msgA", r.status === 200);
+    r = await call("GET", "/api/chat/pins", s2Tok);
+    ok("pinned visible to others", r.body.length === 1 && r.body[0].id === msgA);
+    r = await call("POST", "/api/chat/messages/" + msgA + "/hide", s1Tok);
+    ok("hide own pinned message for me", r.status === 200);
+    r = await call("GET", "/api/chat/pins", s1Tok);
+    ok("hidden pinned message gone from my pins", r.body.length === 0);
+    r = await call("GET", "/api/chat/pins", s2Tok);
+    ok("hidden pinned message still in others' pins", r.body.length === 1);
+    r = await call("GET", "/api/chat/messages?q=nauman", s1Tok);
+    ok("search also hides my hidden messages", r.body.messages.filter((m) => m.id === msgA).length === 0);
 
     // Pagination: latest 50 then older via cursor
     r = await call("GET", "/api/chat/messages", s1Tok);

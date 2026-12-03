@@ -1150,6 +1150,16 @@ async function initChat() {
       muted_by uuid REFERENCES students(id) ON DELETE SET NULL,
       created_at timestamptz NOT NULL DEFAULT now()
     )`);
+    // "Delete for me" (v2, 4 Dec 2026): one row per (message, student).
+    // A hidden message stays visible to everyone else — this is only a
+    // per-user hide, enforced in every chat list query below.
+    await db.query(`CREATE TABLE IF NOT EXISTS chat_hidden (
+      message_id uuid NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+      student_id uuid NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (message_id, student_id)
+    )`);
+    await db.query("CREATE INDEX IF NOT EXISTS idx_chat_hidden_student ON chat_hidden (student_id)");
     await db.query(`CREATE TABLE IF NOT EXISTS chat_settings (
       id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
       announcement_only boolean NOT NULL DEFAULT false,
@@ -1260,8 +1270,8 @@ app.get("/api/chat/messages", authRequired, async (req, res) => {
       // Escape LIKE wildcards in the search term so "%" cannot match everything.
       const like = "%" + q.replace(/[%_\\]/g, "\\$&") + "%";
       const r = await db.query(
-        "SELECT * FROM chat_messages WHERE deleted_at IS NULL AND body ILIKE $1 ESCAPE '\\' ORDER BY created_at DESC, id DESC LIMIT $2",
-        [like, limit]
+        "SELECT * FROM chat_messages WHERE deleted_at IS NULL AND body ILIKE $1 ESCAPE '\\' AND id NOT IN (SELECT message_id FROM chat_hidden WHERE student_id = $2) ORDER BY created_at DESC, id DESC LIMIT $3",
+        [like, req.user.id, limit]
       );
       rows = r.rows;
       return res.json({
@@ -1274,15 +1284,15 @@ app.get("/api/chat/messages", authRequired, async (req, res) => {
     }
     if (before && beforeId) {
       const r = await db.query(
-        "SELECT * FROM chat_messages WHERE deleted_at IS NULL AND (created_at, id) < ($1::timestamptz, $2::uuid) ORDER BY created_at DESC, id DESC LIMIT $3",
-        [before, beforeId, limit]
+        "SELECT * FROM chat_messages WHERE deleted_at IS NULL AND (created_at, id) < ($1::timestamptz, $2::uuid) AND id NOT IN (SELECT message_id FROM chat_hidden WHERE student_id = $3) ORDER BY created_at DESC, id DESC LIMIT $4",
+        [before, beforeId, req.user.id, limit]
       );
       rows = r.rows.reverse();
       hasMore = r.rows.length === limit;
     } else {
       const r = await db.query(
-        "SELECT * FROM chat_messages WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT $1",
-        [limit]
+        "SELECT * FROM chat_messages WHERE deleted_at IS NULL AND id NOT IN (SELECT message_id FROM chat_hidden WHERE student_id = $1) ORDER BY created_at DESC, id DESC LIMIT $2",
+        [req.user.id, limit]
       );
       rows = r.rows.reverse();
       hasMore = r.rows.length === limit;
@@ -1304,12 +1314,34 @@ app.get("/api/chat/pins", authRequired, async (req, res) => {
   try {
     const { rows } = await db.query(
       `SELECT m.* FROM chat_messages m JOIN chat_pins p ON p.message_id = m.id
-       WHERE m.deleted_at IS NULL ORDER BY p.pinned_at DESC LIMIT 10`
+       WHERE m.deleted_at IS NULL AND m.id NOT IN (SELECT message_id FROM chat_hidden WHERE student_id = $1) ORDER BY p.pinned_at DESC LIMIT 10`,
+      [req.user.id]
     );
     res.json(await shapeChatMessages(rows, req.user.id));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Could not load pinned messages." });
+  }
+});
+
+// Mentions (v2, 4 Dec 2026): messages where the current user was
+// @mentioned, newest first. Admin is mentioned as @admin; a student as
+// @username. The @ must start a token and the name must end at a word
+// boundary, so @muqaddas never matches @muqaddas2.
+app.get("/api/chat/mentions", authRequired, async (req, res) => {
+  try {
+    const target = req.user.role === "admin" ? "admin" : String(req.user.username || "").toLowerCase();
+    if (!target) return res.json([]);
+    const escRe = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = "(^|[\\s(])@" + escRe + "($|[^A-Za-z0-9._-])";
+    const { rows } = await db.query(
+      "SELECT * FROM chat_messages WHERE deleted_at IS NULL AND id NOT IN (SELECT message_id FROM chat_hidden WHERE student_id = $1) AND body ~* $2 ORDER BY created_at DESC, id DESC LIMIT 50",
+      [req.user.id, pattern]
+    );
+    res.json(await shapeChatMessages(rows, req.user.id));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not load mentions." });
   }
 });
 
@@ -1445,6 +1477,25 @@ app.delete("/api/chat/messages/:id", authRequired, async (req, res) => {
     }
     await db.query("UPDATE chat_messages SET deleted_at = now() WHERE id = $1", [req.params.id]);
     await db.query("DELETE FROM chat_pins WHERE message_id = $1", [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not delete the message." });
+  }
+});
+
+// "Delete for me" (v2, 4 Dec 2026): hide a message only for the requesting
+// user — it stays visible to everyone else. Any user can hide any visible
+// message (own or someone else's), like WhatsApp's "Delete for me".
+// Permanent, like WhatsApp — there is no unhide.
+app.post("/api/chat/messages/:id/hide", authRequired, async (req, res) => {
+  try {
+    const m = await db.query("SELECT id FROM chat_messages WHERE id = $1 AND deleted_at IS NULL", [req.params.id]);
+    if (!m.rows.length) return res.status(404).json({ error: "Message not found." });
+    await db.query(
+      "INSERT INTO chat_hidden (message_id, student_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+      [req.params.id, req.user.id]
+    );
     res.json({ ok: true });
   } catch (e) {
     console.error(e);
