@@ -1,0 +1,439 @@
+// Integration test for the Community Chat routes (backend/server.js).
+// Runs the REAL Express app against an in-memory fake Postgres (the `db`
+// module is stubbed via the require cache before server.js loads).
+// Run:  node test-chat-routes.js        (from backend/)
+"use strict";
+
+process.env.JWT_SECRET = "test-secret-for-chat";
+process.env.ADMIN_USER = "admin";
+process.env.ADMIN_PASS = "Test1234";
+
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const assert = require("assert");
+
+// ---------- in-memory fake Postgres ----------
+const now = () => new Date();
+let seq = 0;
+function uuid() {
+  seq++;
+  return "00000000-0000-4000-8000-" + String(seq).padStart(12, "0");
+}
+const store = {
+  students: [],
+  chat_messages: [],
+  chat_reactions: [],
+  chat_pins: [],
+  chat_mutes: [],
+  chat_settings: { announcement_only: false, slow_mode_seconds: 30 },
+};
+
+function seedStudent(id, username, name, role, password) {
+  store.students.push({
+    id, username, name, email: null,
+    password_hash: bcrypt.hashSync(password, 10),
+    password_plain: password, role, course: "asf", status: "Active",
+    whatsapp: null, notes: null, fee: 1000, pay_date: null,
+    payment_method: null, screenshot_url: null, joined: "2026-12-03",
+    created_at: now(),
+  });
+}
+const ADMIN_ID = uuid();
+const S1_ID = uuid();
+const S2_ID = uuid();
+seedStudent(ADMIN_ID, "admin", "Admin — Rozgar Pakistan Update", "admin", "Test1234");
+seedStudent(S1_ID, "muqaddas", "Muqaddas", "student", "Test1234");
+seedStudent(S2_ID, "nauman", "Nauman", "student", "Test1234");
+
+function byId(arr, id) { return arr.find((r) => r.id === id); }
+function cmpDesc(a, b) {
+  const d = new Date(b.created_at) - new Date(a.created_at);
+  return d !== 0 ? d : (b.id < a.id ? -1 : b.id > a.id ? 1 : 0);
+}
+
+const fakeDb = {
+  pool: {},
+  query: async (text, params) => {
+    params = params || [];
+    const t = text.replace(/\s+/g, " ");
+    // DDL / no-op inits
+    if (/CREATE TABLE|CREATE INDEX|CREATE EXTENSION/.test(t)) return { rows: [], rowCount: 0 };
+    if (/INSERT INTO chat_settings \(id, announcement_only, slow_mode_seconds\) VALUES \(1, false, 30\) ON CONFLICT \(id\) DO NOTHING/.test(t)) return { rows: [], rowCount: 0 };
+    // Admin bootstrap
+    if (/SELECT id FROM students WHERE lower\(username\) = lower\(\$1\) LIMIT 1/.test(t)) {
+      const s = store.students.find((x) => x.username.toLowerCase() === String(params[0]).toLowerCase());
+      return { rows: s ? [{ id: s.id }] : [] };
+    }
+    if (/INSERT INTO students \(name, username, email, password_hash, password_plain, role, course, status, fee, joined\)/.test(t)) {
+      return { rows: [], rowCount: 0 };
+    }
+    // authRequired account check
+    if (/SELECT id, status FROM students WHERE id = \$1/.test(t)) {
+      const s = byId(store.students, params[0]);
+      return { rows: s ? [{ id: s.id, status: s.status }] : [] };
+    }
+    // findByLogin
+    if (/SELECT \* FROM students WHERE lower\(username\)/.test(t)) {
+      const q = String(params[0]).toLowerCase();
+      const s = store.students.find((x) => x.username.toLowerCase() === q || (x.email && x.email.toLowerCase() === q));
+      return { rows: s ? [s] : [] };
+    }
+    // chat settings
+    if (/SELECT announcement_only, slow_mode_seconds FROM chat_settings/.test(t)) {
+      return { rows: [store.chat_settings] };
+    }
+    if (/INSERT INTO chat_settings \(id, announcement_only, slow_mode_seconds, updated_at\)/.test(t)) {
+      store.chat_settings = { announcement_only: !!params[0], slow_mode_seconds: params[1] };
+      return { rows: [store.chat_settings] };
+    }
+    // mutes
+    if (/SELECT muted_until, reason FROM chat_mutes WHERE student_id = \$1 AND muted_until > now\(\)/.test(t)) {
+      const m = store.chat_mutes.find((x) => x.student_id === params[0] && new Date(x.muted_until) > now());
+      return { rows: m ? [{ muted_until: m.muted_until, reason: m.reason }] : [] };
+    }
+    if (/SELECT m\.student_id, s\.username/.test(t)) {
+      const rows = store.chat_mutes
+        .filter((m) => new Date(m.muted_until) > now())
+        .map((m) => {
+          const s = byId(store.students, m.student_id) || {};
+          return { student_id: m.student_id, username: s.username, name: s.name, muted_until: m.muted_until, reason: m.reason, created_at: m.created_at };
+        })
+        .sort((a, b) => new Date(b.muted_until) - new Date(a.muted_until));
+      return { rows };
+    }
+    if (/INSERT INTO chat_mutes/.test(t)) {
+      const until = new Date(Date.now() + parseInt(params[1], 10) * 3600 * 1000);
+      const ex = store.chat_mutes.find((x) => x.student_id === params[0]);
+      if (ex) { ex.muted_until = until; ex.reason = params[2]; ex.muted_by = params[3]; ex.created_at = now(); }
+      else store.chat_mutes.push({ student_id: params[0], muted_until: until, reason: params[2], muted_by: params[3], created_at: now() });
+      return { rows: [], rowCount: 1 };
+    }
+    if (/DELETE FROM chat_mutes WHERE student_id = \$1/.test(t)) {
+      store.chat_mutes = store.chat_mutes.filter((x) => x.student_id !== params[0]);
+      return { rows: [], rowCount: 1 };
+    }
+    // bot warning throttle
+    if (/SELECT created_at FROM chat_messages WHERE sender_type = 'bot'/.test(t)) {
+      const bots = store.chat_messages.filter((m) => m.sender_type === "bot").sort(cmpDesc);
+      return { rows: bots.length ? [{ created_at: bots[0].created_at }] : [] };
+    }
+    if (/INSERT INTO chat_messages \(student_id, sender_type, display_id, body, kind\) VALUES \(NULL, 'bot'/.test(t)) {
+      store.chat_messages.push({ id: uuid(), student_id: null, sender_type: "bot", display_id: "Rozgar Bot", body: params[0], kind: "text", media_data: null, reply_to_id: null, created_at: now(), edited_at: null, deleted_at: null });
+      return { rows: [], rowCount: 1 };
+    }
+    // slow mode: last own message
+    if (/SELECT created_at FROM chat_messages WHERE student_id = \$1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1/.test(t)) {
+      const mine = store.chat_messages.filter((m) => m.student_id === params[0] && !m.deleted_at).sort(cmpDesc);
+      return { rows: mine.length ? [{ created_at: mine[0].created_at }] : [] };
+    }
+    // message insert
+    if (/INSERT INTO chat_messages \(student_id, sender_type, display_id, body, kind, media_data, reply_to_id\)/.test(t)) {
+      const row = { id: uuid(), student_id: params[0], sender_type: params[1], display_id: params[2], body: params[3], kind: params[4], media_data: params[5], reply_to_id: params[6], created_at: now(), edited_at: null, deleted_at: null };
+      store.chat_messages.push(row);
+      return { rows: [row], rowCount: 1 };
+    }
+    // message existence checks
+    if (/SELECT id FROM chat_messages WHERE id = \$1 AND deleted_at IS NULL/.test(t)) {
+      const m = store.chat_messages.find((x) => x.id === params[0] && !x.deleted_at);
+      return { rows: m ? [{ id: m.id }] : [] };
+    }
+    if (/SELECT id, student_id FROM chat_messages WHERE id = \$1 AND deleted_at IS NULL/.test(t)) {
+      const m = store.chat_messages.find((x) => x.id === params[0] && !x.deleted_at);
+      return { rows: m ? [{ id: m.id, student_id: m.student_id }] : [] };
+    }
+    if (/SELECT id, student_id, kind, created_at FROM chat_messages WHERE id = \$1 AND deleted_at IS NULL/.test(t)) {
+      const m = store.chat_messages.find((x) => x.id === params[0] && !x.deleted_at);
+      return { rows: m ? [{ id: m.id, student_id: m.student_id, kind: m.kind, created_at: m.created_at }] : [] };
+    }
+    // shaping helpers
+    if (/SELECT message_id, emoji, student_id FROM chat_reactions WHERE message_id = ANY/.test(t)) {
+      return { rows: store.chat_reactions.filter((r) => params[0].includes(r.message_id)) };
+    }
+    if (/SELECT message_id FROM chat_pins WHERE message_id = ANY/.test(t)) {
+      return { rows: store.chat_pins.filter((p) => params[0].includes(p.message_id)).map((p) => ({ message_id: p.message_id })) };
+    }
+    if (/SELECT id, display_id, body, kind FROM chat_messages WHERE id = ANY/.test(t)) {
+      return { rows: store.chat_messages.filter((m) => params[0].includes(m.id)).map((m) => ({ id: m.id, display_id: m.display_id, body: m.body, kind: m.kind })) };
+    }
+    // message lists
+    if (/SELECT \* FROM chat_messages WHERE deleted_at IS NULL AND body ILIKE \$1/.test(t)) {
+      const q = String(params[0]).replace(/%/g, "").toLowerCase();
+      const rows = store.chat_messages.filter((m) => !m.deleted_at && m.body.toLowerCase().includes(q)).sort(cmpDesc).slice(0, params[1]);
+      return { rows };
+    }
+    if (/SELECT \* FROM chat_messages WHERE deleted_at IS NULL AND \(created_at, id\) </.test(t)) {
+      const rows = store.chat_messages
+        .filter((m) => !m.deleted_at && (new Date(m.created_at) < new Date(params[0]) || (new Date(m.created_at).getTime() === new Date(params[0]).getTime() && m.id < params[1])))
+        .sort(cmpDesc).slice(0, params[2]);
+      return { rows };
+    }
+    if (/SELECT \* FROM chat_messages WHERE deleted_at IS NULL ORDER BY created_at DESC/.test(t)) {
+      const rows = store.chat_messages.filter((m) => !m.deleted_at).sort(cmpDesc).slice(0, params[0]);
+      return { rows };
+    }
+    if (/SELECT \* FROM chat_messages ORDER BY created_at DESC/.test(t)) {
+      const rows = store.chat_messages.slice().sort(cmpDesc).slice(0, params[0]);
+      return { rows };
+    }
+    if (/SELECT m\.\* FROM chat_messages m JOIN chat_pins p/.test(t)) {
+      const rows = store.chat_pins
+        .map((p) => store.chat_messages.find((m) => m.id === p.message_id))
+        .filter((m) => m && !m.deleted_at)
+        .sort((a, b) => {
+          const pa = store.chat_pins.find((p) => p.message_id === a.id);
+          const pb = store.chat_pins.find((p) => p.message_id === b.id);
+          return new Date(pb.pinned_at) - new Date(pa.pinned_at);
+        })
+        .slice(0, 10);
+      return { rows };
+    }
+    // reactions
+    if (/INSERT INTO chat_reactions/.test(t)) {
+      const ex = store.chat_reactions.find((r) => r.message_id === params[0] && r.student_id === params[1] && r.emoji === params[2]);
+      if (ex) return { rows: [], rowCount: 0 };
+      store.chat_reactions.push({ message_id: params[0], student_id: params[1], emoji: params[2], created_at: now() });
+      return { rows: [], rowCount: 1 };
+    }
+    if (/DELETE FROM chat_reactions WHERE message_id/.test(t)) {
+      store.chat_reactions = store.chat_reactions.filter((r) => !(r.message_id === params[0] && r.student_id === params[1] && r.emoji === params[2]));
+      return { rows: [], rowCount: 1 };
+    }
+    if (/SELECT emoji, COUNT\(\*\) AS c, bool_or/.test(t)) {
+      const counts = {};
+      store.chat_reactions.filter((r) => r.message_id === params[0]).forEach((r) => {
+        counts[r.emoji] = counts[r.emoji] || { emoji: r.emoji, c: 0, mine: false };
+        counts[r.emoji].c++;
+        if (r.student_id === params[1]) counts[r.emoji].mine = true;
+      });
+      return { rows: Object.values(counts).sort((a, b) => b.c - a.c) };
+    }
+    // delete / edit
+    if (/UPDATE chat_messages SET deleted_at = now\(\) WHERE id = \$1/.test(t)) {
+      const m = byId(store.chat_messages, params[0]);
+      if (m) m.deleted_at = now();
+      return { rows: [], rowCount: 1 };
+    }
+    if (/DELETE FROM chat_pins WHERE message_id = \$1/.test(t)) {
+      store.chat_pins = store.chat_pins.filter((p) => p.message_id !== params[0]);
+      return { rows: [], rowCount: 1 };
+    }
+    if (/UPDATE chat_messages SET body = \$1, edited_at = now\(\) WHERE id = \$2 RETURNING \*/.test(t)) {
+      const m = byId(store.chat_messages, params[1]);
+      if (m) { m.body = params[0]; m.edited_at = now(); }
+      return { rows: m ? [m] : [] };
+    }
+    // pins
+    if (/INSERT INTO chat_pins/.test(t)) {
+      if (!store.chat_pins.find((p) => p.message_id === params[0])) {
+        store.chat_pins.push({ message_id: params[0], pinned_by: params[1], pinned_at: now() });
+      }
+      return { rows: [], rowCount: 1 };
+    }
+    // mute target lookup
+    if (/SELECT id, username, role FROM students WHERE id = \$1/.test(t)) {
+      const s = byId(store.students, params[0]);
+      return { rows: s ? [{ id: s.id, username: s.username, role: s.role }] : [] };
+    }
+    throw new Error("fakeDb: unhandled query: " + text.slice(0, 120));
+  },
+};
+
+// Stub ./db before server.js loads (both server.js and auth.js use it).
+const dbPath = require.resolve("./db.js");
+require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: fakeDb };
+
+const app = require("./server.js");
+const PORT = 3456;
+const BASE = "http://127.0.0.1:" + PORT;
+
+function tokenFor(id, username, role) {
+  return jwt.sign({ id, username, role }, "test-secret-for-chat", { expiresIn: "1d" });
+}
+async function call(method, path, token, body) {
+  const r = await fetch(BASE + path, {
+    method,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let j = {};
+  try { j = await r.json(); } catch (e) {}
+  return { status: r.status, body: j };
+}
+
+(async () => {
+  const server = app.listen(PORT);
+  await new Promise((res) => server.once("listening", res));
+  let passed = 0;
+  function ok(name, cond) {
+    assert(cond, "FAILED: " + name);
+    passed++;
+    console.log("  PASS:", name);
+  }
+  try {
+    const adminTok = tokenFor(ADMIN_ID, "admin", "admin");
+    const s1Tok = tokenFor(S1_ID, "muqaddas", "student");
+    const s2Tok = tokenFor(S2_ID, "nauman", "student");
+
+    // Auth: real login path works
+    let r = await call("POST", "/api/auth/login", null, { identifier: "muqaddas", password: "Test1234" });
+    ok("login as student works", r.status === 200 && r.body.user && r.body.user.username === "muqaddas");
+    r = await call("POST", "/api/auth/login", null, { identifier: "muqaddas", password: "wrong" });
+    ok("wrong password rejected", r.status === 401);
+    r = await call("GET", "/api/chat/messages", null);
+    ok("chat needs login", r.status === 401);
+
+    // Default settings
+    r = await call("GET", "/api/admin/chat/settings", adminTok);
+    ok("default settings (announce off, slow 30)", r.status === 200 && r.body.settings.announcement_only === false && r.body.settings.slow_mode_seconds === 30);
+
+    // Empty chat
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    ok("empty chat loads", r.status === 200 && r.body.messages.length === 0 && r.body.settings.slow_mode_seconds === 30);
+
+    // Send text + mention
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "Assalam o Alaikum @admin, test kab hai?" });
+    ok("send text message", r.status === 201 && r.body.display_id === "muqaddas" && r.body.sender_type === "student" && r.body.mine === true);
+    const msg1 = r.body.id;
+
+    // Slow mode blocks the second message (30s default)
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "dobara" });
+    ok("slow mode blocks immediate second message", r.status === 429 && r.body.retry_after > 0);
+
+    // Admin sets slow mode to 0 -> posting works again
+    r = await call("POST", "/api/admin/chat/settings", adminTok, { announcement_only: false, slow_mode_seconds: 0 });
+    ok("admin sets slow mode 0", r.status === 200 && r.body.settings.slow_mode_seconds === 0);
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "Ab theek hai" });
+    ok("post after slow mode off", r.status === 201);
+    const msg2 = r.body.id;
+
+    // Blocked link -> 400 + Rozgar Bot warning appears
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "Join karo https://chat.whatsapp.com/AbCdEf123" });
+    ok("WhatsApp link rejected", r.status === 400 && /YouTube/.test(r.body.error));
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    const bots = r.body.messages.filter((m) => m.sender_type === "bot");
+    ok("Rozgar Bot warning posted", bots.length === 1 && bots[0].display_id === "Rozgar Bot" && /Links share karna allowed nahi/.test(bots[0].body));
+    ok("rejected link message NOT saved", r.body.messages.filter((m) => /chat\.whatsapp/.test(m.body)).length === 0);
+
+    // Second blocked link within a minute -> still 400, but NO second bot warning
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "t.me/rozgarjobs" });
+    ok("Telegram link rejected", r.status === 400);
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    ok("bot warning rate-limited to 1/min", r.body.messages.filter((m) => m.sender_type === "bot").length === 1);
+
+    // YouTube link allowed
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "Ye video dekho https://www.youtube.com/watch?v=abc123" });
+    ok("YouTube link allowed", r.status === 201);
+    const msgYt = r.body.id;
+
+    // Bad word rejected
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "wo chutiya hai" });
+    ok("bad word rejected", r.status === 400);
+
+    // Second student posts, reply, reactions
+    r = await call("POST", "/api/chat/messages", s2Tok, { body: "Hello @muqaddas, kal test hai" });
+    ok("second student posts", r.status === 201 && r.body.display_id === "nauman");
+    const msg3 = r.body.id;
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "Shukriya!", reply_to_id: msg3 });
+    ok("reply to a message", r.status === 201 && r.body.reply_to && r.body.reply_to.id === msg3 && /Hello/.test(r.body.reply_to.body));
+    r = await call("POST", "/api/chat/messages/" + msg3 + "/react", s1Tok, { emoji: "👍" });
+    ok("react thumbs up", r.status === 200 && r.body.reactions.length === 1 && r.body.reactions[0].count === 1 && r.body.reactions[0].mine === true);
+    r = await call("POST", "/api/chat/messages/" + msg3 + "/react", s1Tok, { emoji: "👍" });
+    ok("react again toggles off", r.status === 200 && r.body.reactions.length === 0);
+    r = await call("POST", "/api/chat/messages/" + msg3 + "/react", s2Tok, { emoji: "❤️" });
+    ok("other student reacts", r.status === 200 && r.body.reactions[0].emoji === "❤️");
+    r = await call("POST", "/api/chat/messages/" + msg3 + "/react", s1Tok, { emoji: "not-an-emoji" });
+    ok("invalid reaction rejected", r.status === 400);
+
+    // Edit own message (within 10 min) + edit rules
+    r = await call("PATCH", "/api/chat/messages/" + msg2, s1Tok, { body: "Ab bilkul theek hai" });
+    ok("edit own message", r.status === 200 && r.body.body === "Ab bilkul theek hai" && !!r.body.edited_at);
+    r = await call("PATCH", "/api/chat/messages/" + msg2, s1Tok, { body: "link https://chat.whatsapp.com/X" });
+    ok("edit with blocked link rejected", r.status === 400);
+    r = await call("PATCH", "/api/chat/messages/" + msg3, s1Tok, { body: "hacked" });
+    ok("cannot edit someone else's message", r.status === 403);
+
+    // Delete: own ok, other's forbidden, admin can delete any
+    r = await call("DELETE", "/api/chat/messages/" + msg2, s1Tok);
+    ok("delete own message", r.status === 200);
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    ok("deleted message hidden from chat", r.body.messages.filter((m) => m.id === msg2).length === 0);
+    r = await call("DELETE", "/api/chat/messages/" + msg3, s1Tok);
+    ok("cannot delete someone else's message", r.status === 403);
+    r = await call("DELETE", "/api/chat/messages/" + msg3, adminTok);
+    ok("admin deletes any message", r.status === 200);
+
+    // Pin / unpin (admin only)
+    r = await call("POST", "/api/chat/messages/" + msgYt + "/pin", s1Tok);
+    ok("student cannot pin", r.status === 403);
+    r = await call("POST", "/api/chat/messages/" + msgYt + "/pin", adminTok);
+    ok("admin pins", r.status === 200);
+    r = await call("GET", "/api/chat/pins", s1Tok);
+    ok("pinned message listed", r.status === 200 && r.body.length === 1 && r.body[0].id === msgYt);
+    r = await call("DELETE", "/api/chat/messages/" + msgYt + "/pin", adminTok);
+    ok("admin unpins", r.status === 200);
+    r = await call("GET", "/api/chat/pins", s1Tok);
+    ok("pin list empty after unpin", r.body.length === 0);
+
+    // Mute: timed, blocks posting, unmute restores
+    r = await call("POST", "/api/admin/chat/mute", adminTok, { student_id: S1_ID, duration_hours: 1, reason: "fazool chat" });
+    ok("admin mutes student 1 hour", r.status === 200 && r.body.username === "muqaddas");
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "main bol sakta hoon?" });
+    ok("muted student cannot post", r.status === 403 && /restrict/.test(r.body.error));
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    ok("muted student can still read", r.status === 200 && r.body.muted_until);
+    r = await call("POST", "/api/admin/chat/mute", adminTok, { student_id: S1_ID, duration_hours: 99 });
+    ok("invalid mute duration rejected", r.status === 400);
+    r = await call("DELETE", "/api/admin/chat/mute/" + S1_ID, adminTok);
+    ok("admin unmutes", r.status === 200);
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "Wapas aa gaya" });
+    ok("posting works after unmute", r.status === 201);
+
+    // Announcement-only mode
+    r = await call("POST", "/api/admin/chat/settings", adminTok, { announcement_only: true, slow_mode_seconds: 0 });
+    ok("announcement mode on", r.status === 200 && r.body.settings.announcement_only === true);
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "koi sun raha hai?" });
+    ok("student blocked in announcement mode", r.status === 403);
+    r = await call("POST", "/api/chat/messages", adminTok, { body: "Kal test hai — sab tayyar raho" });
+    ok("admin can post in announcement mode", r.status === 201 && r.body.display_id === "Admin" && r.body.sender_type === "admin");
+    r = await call("POST", "/api/admin/chat/settings", adminTok, { announcement_only: false, slow_mode_seconds: 0 });
+    ok("announcement mode off", r.status === 200);
+
+    // Search
+    r = await call("GET", "/api/chat/messages?q=video", s1Tok);
+    ok("search finds YouTube message first", r.status === 200 && r.body.search === true && r.body.messages.length === 2 && r.body.messages[0].id === msgYt);
+    r = await call("GET", "/api/chat/messages?q=zzzznothing", s1Tok);
+    ok("search with no match is empty", r.body.messages.length === 0);
+
+    // Photo, voice, sticker
+    r = await call("POST", "/api/chat/messages", s1Tok, { kind: "photo", media_data: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" });
+    ok("photo message", r.status === 201 && r.body.kind === "photo");
+    r = await call("POST", "/api/chat/messages", s1Tok, { kind: "voice", media_data: "data:audio/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwH" });
+    ok("voice note message", r.status === 201 && r.body.kind === "voice");
+    r = await call("POST", "/api/chat/messages", s1Tok, { kind: "sticker", body: "sticker-laugh" });
+    ok("sticker message", r.status === 201 && r.body.kind === "sticker");
+    r = await call("POST", "/api/chat/messages", s1Tok, { kind: "sticker", body: "sticker-nope" });
+    ok("unknown sticker rejected", r.status === 400);
+    r = await call("POST", "/api/chat/messages", s1Tok, { kind: "photo", media_data: "data:image/png;base64," + "A".repeat(5 * 1024 * 1024) });
+    ok("oversize photo rejected", r.status === 400);
+
+    // Admin moderation list shows deleted messages too
+    r = await call("GET", "/api/admin/chat/messages?limit=50", adminTok);
+    ok("admin list includes deleted messages", r.status === 200 && r.body.filter((m) => m.deleted_at).length >= 2);
+    r = await call("GET", "/api/admin/chat/messages", s1Tok);
+    ok("student cannot open admin chat list", r.status === 403);
+
+    // Pagination: latest 50 then older via cursor
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    ok("chat list loads with settings + mute info", r.status === 200 && r.body.settings && "muted_until" in r.body);
+    const oldest = r.body.messages[0];
+    r = await call("GET", "/api/chat/messages?before=" + encodeURIComponent(oldest.created_at) + "&before_id=" + oldest.id, s1Tok);
+    ok("older-messages cursor returns empty at start", r.status === 200 && r.body.messages.length === 0);
+
+    console.log("\nCHAT ROUTES: " + passed + " checks passed");
+  } catch (e) {
+    console.error("\nFAILED:", e.message);
+    process.exitCode = 1;
+  } finally {
+    server.close();
+  }
+})();

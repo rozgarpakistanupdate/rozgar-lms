@@ -1105,6 +1105,508 @@ app.delete("/api/admin/handouts/:id", authRequired, adminRequired, async (req, r
   res.json({ ok: true });
 });
 
+const chatPolicy = require("./chatPolicy");
+
+// ---------- Community Chat (v1, 3 Dec 2026) ----------
+// One group chat for all students. Identity is the username only — real
+// names are never shown in chat. Admin posts as "Admin", the auto-moderation
+// bot as "Rozgar Bot". Link policy (user decision): NO links except YouTube
+// video links; any other link is rejected and Rozgar Bot posts a warning
+// (at most one warning per minute). This is NOT the WhatsApp bot — the
+// WhatsApp bridge is a separate phase 2 and is not built here.
+async function initChat() {
+  try {
+    await db.query(`CREATE TABLE IF NOT EXISTS chat_messages (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      student_id uuid REFERENCES students(id) ON DELETE SET NULL,
+      sender_type text NOT NULL DEFAULT 'student' CHECK (sender_type IN ('student','admin','bot')),
+      display_id text NOT NULL,
+      body text NOT NULL DEFAULT '',
+      kind text NOT NULL DEFAULT 'text' CHECK (kind IN ('text','photo','voice','sticker')),
+      media_data text,
+      reply_to_id uuid REFERENCES chat_messages(id) ON DELETE SET NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      edited_at timestamptz,
+      deleted_at timestamptz
+    )`);
+    await db.query("CREATE INDEX IF NOT EXISTS idx_chat_messages_created ON chat_messages (created_at DESC, id DESC)");
+    await db.query("CREATE INDEX IF NOT EXISTS idx_chat_messages_student ON chat_messages (student_id, created_at DESC)");
+    await db.query(`CREATE TABLE IF NOT EXISTS chat_reactions (
+      message_id uuid NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+      student_id uuid NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      emoji text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (message_id, student_id, emoji)
+    )`);
+    await db.query(`CREATE TABLE IF NOT EXISTS chat_pins (
+      message_id uuid PRIMARY KEY REFERENCES chat_messages(id) ON DELETE CASCADE,
+      pinned_by uuid REFERENCES students(id) ON DELETE SET NULL,
+      pinned_at timestamptz NOT NULL DEFAULT now()
+    )`);
+    await db.query(`CREATE TABLE IF NOT EXISTS chat_mutes (
+      student_id uuid PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE,
+      muted_until timestamptz NOT NULL,
+      reason text,
+      muted_by uuid REFERENCES students(id) ON DELETE SET NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )`);
+    await db.query(`CREATE TABLE IF NOT EXISTS chat_settings (
+      id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+      announcement_only boolean NOT NULL DEFAULT false,
+      slow_mode_seconds integer NOT NULL DEFAULT 30,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )`);
+    await db.query(
+      "INSERT INTO chat_settings (id, announcement_only, slow_mode_seconds) VALUES (1, false, 30) ON CONFLICT (id) DO NOTHING"
+    );
+  } catch (e) {
+    console.log("Chat tables init skipped:", e.message);
+  }
+}
+
+async function getChatSettings() {
+  const { rows } = await db.query("SELECT announcement_only, slow_mode_seconds FROM chat_settings WHERE id = 1");
+  if (!rows.length) return { announcement_only: false, slow_mode_seconds: 30 };
+  const s = +rows[0].slow_mode_seconds;
+  return { announcement_only: !!rows[0].announcement_only, slow_mode_seconds: Number.isFinite(s) ? s : 30 };
+}
+
+async function getChatMute(studentId) {
+  const { rows } = await db.query(
+    "SELECT muted_until, reason FROM chat_mutes WHERE student_id = $1 AND muted_until > now()",
+    [studentId]
+  );
+  return rows.length ? rows[0] : null;
+}
+
+// Rozgar Bot warning, rate-limited to at most one per minute — otherwise a
+// student pasting links in a loop would flood the chat with bot messages.
+async function maybePostBotWarning() {
+  const { rows } = await db.query(
+    "SELECT created_at FROM chat_messages WHERE sender_type = 'bot' ORDER BY created_at DESC LIMIT 1"
+  );
+  if (rows.length && Date.now() - new Date(rows[0].created_at).getTime() < 60 * 1000) return false;
+  await db.query(
+    "INSERT INTO chat_messages (student_id, sender_type, display_id, body, kind) VALUES (NULL, 'bot', 'Rozgar Bot', $1, 'text')",
+    [chatPolicy.BOT_WARNING]
+  );
+  return true;
+}
+
+// Shape chat rows for the frontend: reaction counts (+ whether I reacted),
+// reply preview, pinned flag, and whether the message is mine. Never
+// includes password fields — display_id is a username, never a real name.
+async function shapeChatMessages(rows, meId) {
+  const ids = rows.map(function (r) { return r.id; });
+  const replyIds = Array.from(new Set(rows.map(function (r) { return r.reply_to_id; }).filter(Boolean)));
+  const reactions = {};
+  const replies = {};
+  const pinned = new Set();
+  if (ids.length) {
+    const rr = await db.query(
+      "SELECT message_id, emoji, student_id FROM chat_reactions WHERE message_id = ANY($1::uuid[])",
+      [ids]
+    );
+    rr.rows.forEach(function (r) {
+      reactions[r.message_id] = reactions[r.message_id] || {};
+      var cell = reactions[r.message_id][r.emoji] || { emoji: r.emoji, count: 0, mine: false };
+      cell.count++;
+      if (r.student_id === meId) cell.mine = true;
+      reactions[r.message_id][r.emoji] = cell;
+    });
+    const pr = await db.query("SELECT message_id FROM chat_pins WHERE message_id = ANY($1::uuid[])", [ids]);
+    pr.rows.forEach(function (r) { pinned.add(r.message_id); });
+  }
+  if (replyIds.length) {
+    const rp = await db.query("SELECT id, display_id, body, kind FROM chat_messages WHERE id = ANY($1::uuid[])", [replyIds]);
+    rp.rows.forEach(function (r) {
+      replies[r.id] = { id: r.id, display_id: r.display_id, body: r.body, kind: r.kind };
+    });
+  }
+  return rows.map(function (r) {
+    return {
+      id: r.id,
+      display_id: r.display_id,
+      sender_type: r.sender_type,
+      body: r.body,
+      kind: r.kind,
+      media_data: r.media_data,
+      reply_to: r.reply_to_id ? (replies[r.reply_to_id] || { id: r.reply_to_id, display_id: "", body: "", kind: "text" }) : null,
+      created_at: r.created_at,
+      edited_at: r.edited_at,
+      deleted_at: r.deleted_at || null,
+      pinned: pinned.has(r.id),
+      mine: r.student_id === meId,
+      reactions: Object.values(reactions[r.id] || {}),
+    };
+  });
+}
+
+// Latest 50 messages (oldest first for display), or older ones with a
+// `before` timestamp + `before_id` cursor, or search with `q` (newest
+// first). Deleted messages are never returned here — the admin list below
+// is the only endpoint that shows them.
+app.get("/api/chat/messages", authRequired, async (req, res) => {
+  try {
+    const limit = 50;
+    const q = (req.query.q || "").trim();
+    const before = req.query.before || null;
+    const beforeId = req.query.before_id || null;
+    const settings = await getChatSettings();
+    const mute = req.user.role === "admin" ? null : await getChatMute(req.user.id);
+    let rows;
+    let hasMore = false;
+    if (q) {
+      // Escape LIKE wildcards in the search term so "%" cannot match everything.
+      const like = "%" + q.replace(/[%_\\]/g, "\\$&") + "%";
+      const r = await db.query(
+        "SELECT * FROM chat_messages WHERE deleted_at IS NULL AND body ILIKE $1 ESCAPE '\\' ORDER BY created_at DESC, id DESC LIMIT $2",
+        [like, limit]
+      );
+      rows = r.rows;
+      return res.json({
+        messages: await shapeChatMessages(rows, req.user.id),
+        settings: settings,
+        muted_until: mute ? mute.muted_until : null,
+        has_more: false,
+        search: true,
+      });
+    }
+    if (before && beforeId) {
+      const r = await db.query(
+        "SELECT * FROM chat_messages WHERE deleted_at IS NULL AND (created_at, id) < ($1::timestamptz, $2::uuid) ORDER BY created_at DESC, id DESC LIMIT $3",
+        [before, beforeId, limit]
+      );
+      rows = r.rows.reverse();
+      hasMore = r.rows.length === limit;
+    } else {
+      const r = await db.query(
+        "SELECT * FROM chat_messages WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT $1",
+        [limit]
+      );
+      rows = r.rows.reverse();
+      hasMore = r.rows.length === limit;
+    }
+    res.json({
+      messages: await shapeChatMessages(rows, req.user.id),
+      settings: settings,
+      muted_until: mute ? mute.muted_until : null,
+      has_more: hasMore,
+      search: false,
+    });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not load the chat." });
+  }
+});
+
+app.get("/api/chat/pins", authRequired, async (req, res) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT m.* FROM chat_messages m JOIN chat_pins p ON p.message_id = m.id
+       WHERE m.deleted_at IS NULL ORDER BY p.pinned_at DESC LIMIT 10`
+    );
+    res.json(await shapeChatMessages(rows, req.user.id));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not load pinned messages." });
+  }
+});
+
+app.post("/api/chat/messages", authRequired, async (req, res) => {
+  try {
+    const { body, kind, media_data, reply_to_id } = req.body || {};
+    const k = kind || "text";
+    if (["text", "photo", "voice", "sticker"].indexOf(k) < 0) {
+      return res.status(400).json({ error: "Unknown message type." });
+    }
+    const settings = await getChatSettings();
+    const isAdmin = req.user.role === "admin";
+    // Announcement-only mode: only the admin can post.
+    if (!isAdmin && settings.announcement_only) {
+      return res.status(403).json({ error: "Sirf admin message kar sakta hai — announcement mode on hai." });
+    }
+    if (!isAdmin) {
+      // Timed mute: muted students can read but cannot post.
+      const mute = await getChatMute(req.user.id);
+      if (mute) {
+        return res.status(403).json({
+          error: "Aap ko " + new Date(mute.muted_until).toLocaleString() + " tak restrict kiya gaya hai." +
+            (mute.reason ? " Reason: " + mute.reason : ""),
+        });
+      }
+      // Slow mode: one message per slow_mode_seconds per student.
+      if (settings.slow_mode_seconds > 0) {
+        const last = await db.query(
+          "SELECT created_at FROM chat_messages WHERE student_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
+          [req.user.id]
+        );
+        if (last.rows.length) {
+          const wait = Math.ceil(settings.slow_mode_seconds - (Date.now() - new Date(last.rows[0].created_at).getTime()) / 1000);
+          if (wait > 0) {
+            return res.status(429).json({ error: "Slow mode on hai — " + wait + " second baad dobara message karein.", retry_after: wait });
+          }
+        }
+      }
+    }
+    let text = (body || "").trim();
+    if (k === "text") {
+      if (!text) return res.status(400).json({ error: "Message likhein." });
+      if (text.length > 2000) return res.status(400).json({ error: "Message 2000 characters se zyada nahi ho sakta." });
+    } else if (k === "sticker") {
+      if (!chatPolicy.STICKER_IDS[text]) return res.status(400).json({ error: "Unknown sticker." });
+    } else {
+      // Photo / voice: base64 data URL, under 3 MB (base64 string under 4 MB —
+      // Vercel caps one request at 4.5 MB, same pattern as handout uploads).
+      if (!media_data || typeof media_data !== "string" || media_data.indexOf("data:") !== 0) {
+        return res.status(400).json({ error: "File upload failed — dobara try karein." });
+      }
+      if (media_data.length > 4 * 1024 * 1024) return res.status(400).json({ error: "File 3 MB se bara hai." });
+      if (k === "photo" && media_data.indexOf("data:image") !== 0) {
+        return res.status(400).json({ error: "Sirf image upload kar sakte hain." });
+      }
+      if (k === "voice" && media_data.indexOf("data:audio") !== 0) {
+        return res.status(400).json({ error: "Sirf voice note upload kar sakte hain." });
+      }
+      text = "";
+    }
+    if (k === "text") {
+      if (chatPolicy.containsBadWord(text)) {
+        return res.status(400).json({ error: "Is message mein aise words hain jo allowed nahi hain." });
+      }
+      const links = chatPolicy.checkLinks(text);
+      if (links.blocked.length) {
+        // The message is rejected AND Rozgar Bot warns in the chat.
+        await maybePostBotWarning();
+        return res.status(400).json({ error: "Links share karna allowed nahi hai — sirf YouTube video ka link share kar sakte hain." });
+      }
+    }
+    let replyTo = null;
+    if (reply_to_id) {
+      const r = await db.query("SELECT id FROM chat_messages WHERE id = $1 AND deleted_at IS NULL", [reply_to_id]);
+      if (r.rows.length) replyTo = reply_to_id;
+    }
+    const displayId = isAdmin ? "Admin" : (req.user.username || "student");
+    const senderType = isAdmin ? "admin" : "student";
+    const { rows } = await db.query(
+      `INSERT INTO chat_messages (student_id, sender_type, display_id, body, kind, media_data, reply_to_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [req.user.id, senderType, displayId, text, k, (k === "text" || k === "sticker") ? null : media_data, replyTo]
+    );
+    const shaped = await shapeChatMessages(rows, req.user.id);
+    res.status(201).json(shaped[0]);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not send the message." });
+  }
+});
+
+// Toggle a reaction on a message (tap again to remove it).
+app.post("/api/chat/messages/:id/react", authRequired, async (req, res) => {
+  try {
+    const { emoji } = req.body || {};
+    if (chatPolicy.REACTION_EMOJIS.indexOf(emoji) < 0) {
+      return res.status(400).json({ error: "Unknown reaction." });
+    }
+    const m = await db.query("SELECT id FROM chat_messages WHERE id = $1 AND deleted_at IS NULL", [req.params.id]);
+    if (!m.rows.length) return res.status(404).json({ error: "Message not found." });
+    const ins = await db.query(
+      "INSERT INTO chat_reactions (message_id, student_id, emoji) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+      [req.params.id, req.user.id, emoji]
+    );
+    if (ins.rowCount === 0) {
+      await db.query(
+        "DELETE FROM chat_reactions WHERE message_id = $1 AND student_id = $2 AND emoji = $3",
+        [req.params.id, req.user.id, emoji]
+      );
+    }
+    const counts = await db.query(
+      "SELECT emoji, COUNT(*) AS c, bool_or(student_id = $2) AS mine FROM chat_reactions WHERE message_id = $1 GROUP BY emoji ORDER BY c DESC",
+      [req.params.id, req.user.id]
+    );
+    res.json({ reactions: counts.rows.map(function (r) { return { emoji: r.emoji, count: +r.c, mine: !!r.mine }; }) });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not react." });
+  }
+});
+
+// Soft-delete a message: your own, or any message if you are the admin.
+// A deleted message's pin is removed with it.
+app.delete("/api/chat/messages/:id", authRequired, async (req, res) => {
+  try {
+    const { rows } = await db.query(
+      "SELECT id, student_id FROM chat_messages WHERE id = $1 AND deleted_at IS NULL",
+      [req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: "Message not found." });
+    if (req.user.role !== "admin" && rows[0].student_id !== req.user.id) {
+      return res.status(403).json({ error: "Aap sirf apna message delete kar sakte hain." });
+    }
+    await db.query("UPDATE chat_messages SET deleted_at = now() WHERE id = $1", [req.params.id]);
+    await db.query("DELETE FROM chat_pins WHERE message_id = $1", [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not delete the message." });
+  }
+});
+
+// Edit your own text message, within 10 minutes of sending it. The edited
+// text passes the word filter and the link policy again.
+app.patch("/api/chat/messages/:id", authRequired, async (req, res) => {
+  try {
+    const text = ((req.body || {}).body || "").trim();
+    if (!text) return res.status(400).json({ error: "Message likhein." });
+    if (text.length > 2000) return res.status(400).json({ error: "Message 2000 characters se zyada nahi ho sakta." });
+    const { rows } = await db.query(
+      "SELECT id, student_id, kind, created_at FROM chat_messages WHERE id = $1 AND deleted_at IS NULL",
+      [req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: "Message not found." });
+    const m = rows[0];
+    if (m.student_id !== req.user.id) {
+      return res.status(403).json({ error: "Aap sirf apna message edit kar sakte hain." });
+    }
+    if (m.kind !== "text") return res.status(400).json({ error: "Sirf text message edit ho sakta hai." });
+    if (Date.now() - new Date(m.created_at).getTime() > 10 * 60 * 1000) {
+      return res.status(400).json({ error: "Message sirf 10 minute ke andar edit ho sakta hai." });
+    }
+    if (chatPolicy.containsBadWord(text)) {
+      return res.status(400).json({ error: "Is message mein aise words hain jo allowed nahi hain." });
+    }
+    const links = chatPolicy.checkLinks(text);
+    if (links.blocked.length) {
+      await maybePostBotWarning();
+      return res.status(400).json({ error: "Links share karna allowed nahi hai — sirf YouTube video ka link share kar sakte hain." });
+    }
+    const upd = await db.query(
+      "UPDATE chat_messages SET body = $1, edited_at = now() WHERE id = $2 RETURNING *",
+      [text, req.params.id]
+    );
+    const shaped = await shapeChatMessages(upd.rows, req.user.id);
+    res.json(shaped[0]);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not edit the message." });
+  }
+});
+
+// Pin / unpin a message (admin only).
+app.post("/api/chat/messages/:id/pin", authRequired, adminRequired, async (req, res) => {
+  try {
+    const m = await db.query("SELECT id FROM chat_messages WHERE id = $1 AND deleted_at IS NULL", [req.params.id]);
+    if (!m.rows.length) return res.status(404).json({ error: "Message not found." });
+    await db.query(
+      "INSERT INTO chat_pins (message_id, pinned_by) VALUES ($1, $2) ON CONFLICT (message_id) DO NOTHING",
+      [req.params.id, req.user.id]
+    );
+    res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not pin the message." });
+  }
+});
+app.delete("/api/chat/messages/:id/pin", authRequired, adminRequired, async (req, res) => {
+  try {
+    await db.query("DELETE FROM chat_pins WHERE message_id = $1", [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not unpin the message." });
+  }
+});
+
+// ---------- admin: chat settings, mutes, moderation ----------
+app.get("/api/admin/chat/settings", authRequired, adminRequired, async (req, res) => {
+  try {
+    const settings = await getChatSettings();
+    const mutes = await db.query(
+      `SELECT m.student_id, s.username, s.name, m.muted_until, m.reason, m.created_at
+       FROM chat_mutes m JOIN students s ON s.id = m.student_id
+       WHERE m.muted_until > now() ORDER BY m.muted_until DESC`
+    );
+    res.json({ settings: settings, mutes: mutes.rows });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not load chat settings." });
+  }
+});
+
+app.post("/api/admin/chat/settings", authRequired, adminRequired, async (req, res) => {
+  try {
+    const { announcement_only, slow_mode_seconds } = req.body || {};
+    const slow = parseInt(slow_mode_seconds, 10);
+    if (slow_mode_seconds != null && slow_mode_seconds !== "" && (!Number.isFinite(slow) || slow < 0 || slow > 300)) {
+      return res.status(400).json({ error: "Slow mode 0 se 300 second ke beech mein ho." });
+    }
+    const { rows } = await db.query(
+      `INSERT INTO chat_settings (id, announcement_only, slow_mode_seconds, updated_at)
+       VALUES (1, $1, $2, now())
+       ON CONFLICT (id) DO UPDATE SET announcement_only = EXCLUDED.announcement_only, slow_mode_seconds = EXCLUDED.slow_mode_seconds, updated_at = now()
+       RETURNING announcement_only, slow_mode_seconds`,
+      [!!announcement_only, Number.isFinite(slow) ? slow : 30]
+    );
+    res.json({ settings: { announcement_only: !!rows[0].announcement_only, slow_mode_seconds: +rows[0].slow_mode_seconds } });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not save chat settings." });
+  }
+});
+
+// Timed mute: 1 hour, 6 hours, 24 hours or 7 days. The muted student can
+// read the chat but cannot post until the time is up (or the admin unmutes).
+app.post("/api/admin/chat/mute", authRequired, adminRequired, async (req, res) => {
+  try {
+    const { student_id, duration_hours, reason } = req.body || {};
+    const hrs = parseInt(duration_hours, 10);
+    if (!student_id) return res.status(400).json({ error: "Student is required." });
+    if ([1, 6, 24, 168].indexOf(hrs) < 0) {
+      return res.status(400).json({ error: "Duration 1 hour, 6 hours, 24 hours ya 7 days ho sakti hai." });
+    }
+    const target = await db.query("SELECT id, username, role FROM students WHERE id = $1", [student_id]);
+    if (!target.rows.length) return res.status(404).json({ error: "Student not found." });
+    if (target.rows[0].role === "admin") return res.status(400).json({ error: "Admin ko mute nahi kar sakte." });
+    await db.query(
+      `INSERT INTO chat_mutes (student_id, muted_until, reason, muted_by)
+       VALUES ($1, now() + ($2 || ' hours')::interval, $3, $4)
+       ON CONFLICT (student_id) DO UPDATE SET muted_until = EXCLUDED.muted_until, reason = EXCLUDED.reason, muted_by = EXCLUDED.muted_by, created_at = now()`,
+      [student_id, String(hrs), (reason || "").trim() || null, req.user.id]
+    );
+    res.json({ ok: true, username: target.rows[0].username, muted_hours: hrs });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not mute the student." });
+  }
+});
+
+app.delete("/api/admin/chat/mute/:student_id", authRequired, adminRequired, async (req, res) => {
+  try {
+    await db.query("DELETE FROM chat_mutes WHERE student_id = $1", [req.params.student_id]);
+    res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not unmute the student." });
+  }
+});
+
+// Recent messages for moderation — the only endpoint that shows deleted
+// messages (marked deleted). Admin deletes from here with the same
+// DELETE /api/chat/messages/:id route.
+app.get("/api/admin/chat/messages", authRequired, adminRequired, async (req, res) => {
+  try {
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const { rows } = await db.query(
+      "SELECT * FROM chat_messages ORDER BY created_at DESC, id DESC LIMIT $1",
+      [limit]
+    );
+    res.json(await shapeChatMessages(rows, req.user.id));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Could not load chat messages." });
+  }
+});
+
 // ---------- admin bootstrap ----------
 // Makes sure the admin account exists (from ADMIN_USER / ADMIN_PASS).
 // Idempotent and safe to run on every cold start and on every login.
@@ -1142,11 +1644,13 @@ if (require.main === module) {
   app.listen(PORT, async () => {
     console.log("Rozgar LMS API listening on port " + PORT);
     await initSettings();
+    await initChat();
     await ensureAdmin();
   });
 } else {
   // Required as a module (Vercel serverless, api/index.js): bootstrap on cold start.
   initSettings();
+  initChat();
   ensureAdmin();
 }
 
