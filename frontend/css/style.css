@@ -547,3 +547,60 @@
         .sc-img, .sc-tile { height: 100px; }
         .btn.big { width: 100%; }
       }
+
+      /* ---------- Community Chat ---------- */
+      .chat-wrap { overflow: hidden; }
+      .chat-search { display: flex; gap: 0.5rem; padding: 0.9rem 1rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+      .chat-search .input { flex: 1; min-width: 180px; }
+      .chat-list { max-height: 58vh; overflow-y: auto; padding: 0.9rem 1rem; display: flex; flex-direction: column; gap: 0.7rem; }
+      .chat-msg { display: flex; gap: 0.6rem; align-items: flex-start; }
+      .chat-msg.mine { flex-direction: row-reverse; }
+      .chat-msg.mine .chat-msg-in { background: var(--green-50); border-color: var(--green-100); }
+      .chat-msg.bot .chat-msg-in { background: var(--gold-soft); border-color: var(--gold); }
+      .chat-avatar { width: 36px; height: 36px; border-radius: 50%; flex: none; background: var(--green-700); color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 0.9rem; }
+      .chat-msg.bot .chat-avatar { background: var(--gold); color: #221a02; }
+      .chat-msg-in { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 0.55rem 0.8rem; max-width: 78%; min-width: 0; }
+      .chat-msg.mine .chat-msg-in { border-bottom-right-radius: 4px; }
+      .chat-meta { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; font-size: 0.82rem; margin-bottom: 0.15rem; }
+      .chat-meta b { font-size: 0.88rem; }
+      .chat-time { color: var(--muted); font-size: 0.76rem; }
+      .chat-body { font-size: 0.95rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+      .chat-body a { color: var(--green-text); overflow-wrap: anywhere; }
+      .chat-mention { background: var(--gold-soft); color: var(--gold-strong); font-weight: 700; border-radius: 6px; padding: 0 0.3rem; }
+      .chat-edited { color: var(--muted); font-size: 0.76rem; font-style: italic; }
+      .chat-reply-quote { background: rgba(10, 53, 36, 0.06); border-left: 3px solid var(--gold); border-radius: 6px; padding: 0.3rem 0.55rem; font-size: 0.84rem; color: var(--ink-2); margin-bottom: 0.3rem; overflow-wrap: anywhere; }
+      .chat-photo { max-width: 280px; max-height: 280px; object-fit: contain; border-radius: 10px; border: 1px solid var(--line); margin-top: 0.2rem; }
+      .chat-audio { max-width: 260px; margin-top: 0.2rem; }
+      .chat-sticker { font-size: 3.2rem; line-height: 1.1; }
+      .chat-sticker-img { width: 120px; height: 120px; object-fit: contain; border-radius: 12px; background: #fff; border: 1px solid var(--line); margin-top: 0.2rem; }
+      .chat-reactions { display: flex; gap: 0.3rem; flex-wrap: wrap; margin-top: 0.35rem; }
+      .chat-reaction { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 0.1rem 0.55rem; font-size: 0.82rem; cursor: pointer; min-height: 1.7rem; }
+      .chat-reaction.mine { background: var(--green-100); border-color: var(--green-600); }
+      .chat-actions { display: flex; gap: 0.35rem; flex-wrap: wrap; margin-top: 0.3rem; }
+      .chat-act { background: transparent; border: 0; color: var(--muted); font-size: 0.78rem; font-weight: 700; cursor: pointer; padding: 0.15rem 0.35rem; min-height: 0; }
+      .chat-act:hover { color: var(--green-text); }
+      .chat-react-picker { display: flex; gap: 0.25rem; flex-wrap: wrap; margin-top: 0.4rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 0.35rem; }
+      .chat-react-pick { background: transparent; border: 0; font-size: 1.25rem; cursor: pointer; padding: 0.15rem 0.3rem; min-height: 0; border-radius: 8px; }
+      .chat-react-pick:hover { background: var(--green-50); }
+      .chat-pin-bar { margin-bottom: 0.9rem; padding: 0.7rem 1rem; background: var(--gold-soft); border-color: var(--gold); }
+      .chat-pin-item { display: flex; gap: 0.5rem; align-items: flex-start; font-size: 0.9rem; padding: 0.2rem 0; }
+      .chat-composer { border-top: 1px solid var(--line); padding: 0.8rem 1rem 1rem; background: var(--surface); }
+      .chat-context-bar { display: flex; align-items: center; gap: 0.6rem; background: var(--green-50); border: 1px solid var(--green-100); border-radius: 8px; padding: 0.45rem 0.7rem; font-size: 0.88rem; margin-bottom: 0.55rem; overflow-wrap: anywhere; }
+      .chat-tools { display: flex; gap: 0.45rem; align-items: center; }
+      .chat-tools .input { flex: 1; min-width: 120px; }
+      .chat-tool-btn { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; width: 2.6rem; height: 2.6rem; flex: none; font-size: 1.15rem; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+      .chat-tool-btn:hover { background: var(--green-50); }
+      .chat-panel { display: flex; gap: 0.3rem; flex-wrap: wrap; margin-top: 0.6rem; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 0.55rem; max-height: 180px; overflow-y: auto; }
+      .chat-emoji { background: transparent; border: 0; font-size: 1.45rem; cursor: pointer; padding: 0.2rem 0.35rem; min-height: 0; border-radius: 8px; }
+      .chat-emoji:hover { background: var(--surface); }
+      .chat-sticker-btn { background: #fff; border: 1px solid var(--line); border-radius: 10px; width: 64px; height: 64px; cursor: pointer; padding: 0.3rem; display: flex; align-items: center; justify-content: center; }
+      .chat-sticker-btn span { font-size: 2.1rem; line-height: 1; }
+      .chat-sticker-btn img { width: 100%; height: 100%; object-fit: contain; }
+      .chat-sticker-btn:hover { border-color: var(--gold); }
+      .chat-voice-bar { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-top: 0.6rem; background: var(--red-soft); border: 1px solid var(--red); border-radius: 10px; padding: 0.55rem 0.8rem; }
+      .chat-rec-dot { width: 11px; height: 11px; border-radius: 50%; background: var(--red); flex: none; }
+      @media (max-width: 400px) {
+        .chat-msg-in { max-width: 88%; }
+        .chat-photo { max-width: 220px; max-height: 220px; }
+        .chat-audio { max-width: 210px; }
+      }
