@@ -25,12 +25,14 @@ app.use(cors());
 app.use(express.json({ limit: "10mb" }));
 
 // Display order of subjects everywhere (course view, handouts, mock test):
-// 1. ASF Act, 2. English, 3. General Knowledge, 4. Mathematics, 5. Islamiat.
-// The seed data keeps its own `sort` values; the API orders by this list so
-// the live database needs no data migration.
-const SUBJECT_ORDER = ["asf", "english", "gk", "maths", "islamiat"];
+// 1. English, 2. ASF Act, 3. Pak Study, 4. General Knowledge,
+// 5. Mathematics, 6. Islamiat. (Schedule restructure, Dec 2026 — English
+// first, then ASF Act, then Pak Study.) The seed data keeps its own `sort`
+// values; the API orders by this list so the live database needs no data
+// migration.
+const SUBJECT_ORDER = ["english", "asf", "pakstudy", "gk", "maths", "islamiat"];
 const SUBJECT_ORDER_SQL =
-  "CASE s.id WHEN 'asf' THEN 0 WHEN 'english' THEN 1 WHEN 'gk' THEN 2 WHEN 'maths' THEN 3 WHEN 'islamiat' THEN 4 ELSE 5 END";
+  "CASE s.id WHEN 'english' THEN 0 WHEN 'asf' THEN 1 WHEN 'pakstudy' THEN 2 WHEN 'gk' THEN 3 WHEN 'maths' THEN 4 WHEN 'islamiat' THEN 5 ELSE 6 END";
 
 // ---------- helpers ----------
 function stripAnswers(rows) {
@@ -84,11 +86,49 @@ async function getSetting(key) {
   return rows.length ? rows[0].value : null;
 }
 
-// ---------- sequential topic locking ----------
-// Topic N is open only when topic N-1 is marked complete, or when the topic
-// itself is already complete. Topic 0 is always open.
-async function isTopicUnlocked(studentId, subjectId, topicIdx) {
-  if (+topicIdx <= 0) return true;
+// ---------- sequential topic locking + date gate ----------
+// Today's date in Pakistan time (the server runs on UTC; the schedule is
+// in PKT). "2026-12-07" -> "7 December 2026".
+function todayPKT() {
+  return new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+function isoDate(v) {
+  if (!v) return null;
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  const s = String(v);
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null;
+}
+function formatDateLong(iso) {
+  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const p = String(iso || "").split("-");
+  if (p.length !== 3) return iso;
+  const d = parseInt(p[2], 10), m = parseInt(p[1], 10);
+  if (!months[m - 1] || isNaN(d)) return iso;
+  return d + " " + months[m - 1] + " " + p[0];
+}
+
+// The topic's open date (topics.topic_date, YYYY-MM-DD). Older display
+// strings ("Monday, 7 December 2026") return null, so the gate only
+// applies once the schedule migration has set ISO dates.
+async function topicOpenDate(subjectId, topicIdx) {
+  try {
+    const { rows } = await db.query(
+      "SELECT topic_date FROM topics WHERE subject_id = $1 AND idx = $2",
+      [subjectId, +topicIdx]
+    );
+    return rows.length ? isoDate(rows[0].topic_date) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Full lock check: date gate first (nothing opens before its set time),
+// then the sequential rule. Admins bypass both.
+async function topicGate(studentId, subjectId, topicIdx, isAdmin) {
+  if (isAdmin) return { ok: true };
+  const openDate = await topicOpenDate(subjectId, topicIdx);
+  if (openDate && openDate > todayPKT()) return { ok: false, reason: "date", openDate };
+  if (+topicIdx <= 0) return { ok: true };
   const { rows } = await db.query(
     "SELECT topic_idx, done FROM progress WHERE student_id = $1 AND subject_id = $2 AND topic_idx IN ($3, $4)",
     [studentId, subjectId, +topicIdx, +topicIdx - 1]
@@ -97,10 +137,41 @@ async function isTopicUnlocked(studentId, subjectId, topicIdx) {
   rows.forEach((r) => {
     done[r.topic_idx] = r.done;
   });
-  return !!done[+topicIdx] || !!done[+topicIdx - 1];
+  if (done[+topicIdx] || done[+topicIdx - 1]) return { ok: true };
+  return { ok: false, reason: "sequence" };
+}
+// Topic N is open only when topic N-1 is marked complete, or when the topic
+// itself is already complete, AND its open date has arrived. Topic 0 is
+// always open once its date arrives. (The backend enforces the same rule
+// the frontend shows.)
+async function isTopicUnlocked(studentId, subjectId, topicIdx, isAdmin) {
+  return (await topicGate(studentId, subjectId, topicIdx, !!isAdmin)).ok;
 }
 function lockError() {
   return { error: "Pehle upar wale lectures dekhein — complete the previous lecture first." };
+}
+function dateLockError(subjectId, topicIdx, openDate) {
+  return { error: "Lecture " + (+topicIdx + 1) + " opens on " + formatDateLong(openDate) + " — us date se pehle nahi khulega." };
+}
+// The right lock message for a topic: the opening date when date-locked,
+// otherwise the sequence message. Returns null when the topic is open.
+async function lockErrorFor(studentId, subjectId, topicIdx, isAdmin) {
+  const g = await topicGate(studentId, subjectId, topicIdx, !!isAdmin);
+  if (g.ok) return null;
+  return g.reason === "date" ? dateLockError(subjectId, topicIdx, g.openDate) : lockError();
+}
+
+// A lecture quiz counts as attempted when a quiz_attempts row exists for
+// that topic's lecture quiz (lec:<subject>:<topic>:<lecture> or asflec:<topic>).
+async function hasLectureQuizAttempt(studentId, subjectId, topicIdx) {
+  const pattern = subjectId === "asf"
+    ? "asflec:" + (+topicIdx)
+    : "lec:" + subjectId + ":" + (+topicIdx) + ":%";
+  const { rows } = await db.query(
+    "SELECT 1 FROM quiz_attempts WHERE student_id = $1 AND quiz_key LIKE $2 LIMIT 1",
+    [studentId, pattern]
+  );
+  return rows.length > 0;
 }
 
 // First topic (0..upto) the student has NOT marked complete, or null when
@@ -359,7 +430,7 @@ app.get("/api/subjects/:id", authRequired, async (req, res) => {
   // slowly. This is 5 queries total no matter how many topics there are.
   const [lectures, notes, counts] = await Promise.all([
     db.query(
-      `SELECT l.topic_id, l.idx, l.title, l.duration, l.youtube_id FROM lectures l
+      `SELECT l.topic_id, l.idx, l.title, l.duration, l.youtube_id, l.drive_link, l.wistia_link, l.open_date FROM lectures l
        JOIN topics t ON t.id = l.topic_id WHERE t.subject_id = $1 ORDER BY t.idx, l.idx`,
       [subject.id]
     ),
@@ -423,14 +494,28 @@ app.get("/api/quizzes/weekly", authRequired, async (req, res) => {
   res.json({ title: subject + " — Weekly Quiz", time_minutes: 10, questions: stripAnswers(bank) });
 });
 
+// Lecture quiz (non-ASF subjects): serves the lecture's OWN MCQs — every
+// lecture has 10, 15 or 20 MCQs with English + Roman Urdu explanations.
+// Time: 1 minute per MCQ. (Schedule restructure, Dec 2026: before this,
+// the endpoint served 5 rotating questions from the weekly bank, which
+// were not the lecture's own questions.)
 app.get("/api/quizzes/lecture", authRequired, async (req, res) => {
   const { subject, topic, lecture } = req.query;
-  if (!(await isTopicUnlocked(req.user.id, subject, +topic))) {
-    return res.status(403).json(lockError());
+  const err = await lockErrorFor(req.user.id, subject, +topic, req.user.role === "admin");
+  if (err) return res.status(403).json(err);
+  const { rows } = await db.query(
+    "SELECT * FROM questions WHERE subject_id = $1 AND kind = 'lecture' AND topic_idx = $2 ORDER BY sort",
+    [subject, +topic]
+  );
+  if (rows.length) {
+    return res.json({ title: subject + " lecture quiz", time_minutes: rows.length, questions: stripAnswers(rows) });
   }
+  // Fallback for subjects with no lecture MCQs of their own yet (GK,
+  // Maths, Islamiat): 5 questions from the subject's weekly bank, as
+  // before. Pak Study has neither yet, so it still 404s until its MCQs
+  // are written.
   const bank = await getWeeklyBank(subject);
-  if (!bank.length) return res.status(404).json({ error: "No questions for this subject." });
-  // Lecture number across the subject (same counting as the current LMS).
+  if (!bank.length) return res.status(404).json({ error: "No quiz for this lecture yet." });
   const { rows: topics } = await db.query(
     "SELECT id, idx FROM topics WHERE subject_id = $1 ORDER BY idx",
     [subject]
@@ -451,9 +536,8 @@ app.get("/api/quizzes/lecture", authRequired, async (req, res) => {
 // ASF lecture quiz: the topic's own MCQs.
 app.get("/api/quizzes/asf-lecture", authRequired, async (req, res) => {
   const topic = +req.query.topic;
-  if (!(await isTopicUnlocked(req.user.id, "asf", topic))) {
-    return res.status(403).json(lockError());
-  }
+  const err = await lockErrorFor(req.user.id, "asf", topic, req.user.role === "admin");
+  if (err) return res.status(403).json(err);
   const { rows } = await db.query(
     "SELECT * FROM questions WHERE subject_id = 'asf' AND kind = 'lecture' AND topic_idx = $1 ORDER BY sort",
     [topic]
@@ -462,9 +546,12 @@ app.get("/api/quizzes/asf-lecture", authRequired, async (req, res) => {
   res.json({ title: "ASF Act lecture quiz", time_minutes: rows.length, questions: stripAnswers(rows) });
 });
 
-// ASF mock tests: 1 = Lectures 1-6 (70 MCQs), 2 = full ASF Act (99 MCQs).
+// ASF mock tests: 1 = Lectures 1-6 (50 MCQs), 2 = full ASF Act (50 MCQs).
 // Locked behind lecture completion — Mock 1 needs Lectures 1–6 marked
-// complete, Mock 2 needs Lectures 1–9. Admins bypass the lock.
+// complete, Mock 2 needs Lectures 1–9 — and behind the mock's open date
+// (20 / 27 December 2026). Admins bypass both locks. The 50 questions
+// come from the subject_mocks row's question_ids (set by the migration);
+// without it, the endpoint falls back to all of the covered lectures.
 app.get("/api/quizzes/asf-mock", authRequired, async (req, res) => {
   const n = +req.query.n || 1;
   const upto = n === 1 ? 6 : 9;
@@ -477,10 +564,33 @@ app.get("/api/quizzes/asf-mock", authRequired, async (req, res) => {
       });
     }
   }
-  const { rows } = await db.query(
-    "SELECT * FROM questions WHERE subject_id = 'asf' AND kind = 'lecture' AND topic_idx < $1 ORDER BY topic_idx, sort",
-    [upto]
+  const title = n === 1 ? "ASF Act — Mock Test 1" : "ASF Act — Mock Test 2 (Full)";
+  const { rows: mocks } = await db.query(
+    "SELECT open_date, question_ids FROM subject_mocks WHERE subject_id = 'asf' AND title = $1 ORDER BY created_at DESC LIMIT 1",
+    [title]
   );
+  if (mocks.length && req.user.role !== "admin") {
+    const open = isoDate(mocks[0].open_date);
+    if (open && open > todayPKT()) {
+      return res.status(403).json({ error: "Mock Test " + n + " opens on " + formatDateLong(open) + "." });
+    }
+  }
+  let rows;
+  if (mocks.length && Array.isArray(mocks[0].question_ids) && mocks[0].question_ids.length) {
+    const { rows: picked } = await db.query(
+      "SELECT * FROM questions WHERE id = ANY($1::uuid[])",
+      [mocks[0].question_ids]
+    );
+    const byId = {};
+    picked.forEach((q) => { byId[q.id] = q; });
+    rows = mocks[0].question_ids.map((id) => byId[id]).filter(Boolean);
+  } else {
+    const all = await db.query(
+      "SELECT * FROM questions WHERE subject_id = 'asf' AND kind = 'lecture' AND topic_idx < $1 ORDER BY topic_idx, sort",
+      [upto]
+    );
+    rows = all.rows;
+  }
   res.json({ title: "ASF Act Mock Test " + n, time_minutes: rows.length, questions: stripAnswers(rows) });
 });
 
@@ -521,8 +631,11 @@ function mockVisibleTo(mock, studentId) {
 }
 function mockIsOpen(mock) {
   if (!mock.open_date) return true; // no date = open at once
-  const today = new Date().toISOString().slice(0, 10);
-  return mock.open_date <= today;
+  // open_date arrives from Postgres as a Date object (or an ISO string);
+  // compare ISO dates, not a Date against a string (that is always false).
+  const open = isoDate(mock.open_date);
+  if (!open) return true;
+  return open <= todayPKT();
 }
 
 app.get("/api/subject-mocks", authRequired, async (req, res) => {
@@ -553,7 +666,18 @@ app.get("/api/subject-mocks/:id/questions", authRequired, async (req, res) => {
     return res.status(403).json({ error: "This mock test is not assigned to you." });
   }
   if (!mockIsOpen(m)) {
-    return res.status(403).json({ error: "This mock test opens on " + m.open_date + "." });
+    return res.status(403).json({ error: "This mock test opens on " + formatDateLong(isoDate(m.open_date)) + "." });
+  }
+  // The two ASF system mocks keep their lecture-completion lock (Mock 1:
+  // Lectures 1-6, Mock 2: Lectures 1-9), like /api/quizzes/asf-mock.
+  if (m.subject_id === "asf" && req.user.role !== "admin") {
+    const upto = m.title === "ASF Act — Mock Test 2 (Full)" ? 8 : (m.title === "ASF Act — Mock Test 1" ? 5 : null);
+    if (upto !== null) {
+      const missing = await firstIncompleteTopic(req.user.id, "asf", upto);
+      if (missing !== null) {
+        return res.status(403).json({ error: "Is mock test ke liye Lectures 1–" + (upto + 1) + " complete hone chahiye — pehle Lecture " + (missing + 1) + " complete karo." });
+      }
+    }
   }
   const att = await db.query(
     "SELECT attempt_count FROM quiz_attempts WHERE student_id = $1 AND quiz_key = $2 LIMIT 1",
@@ -563,16 +687,31 @@ app.get("/api/subject-mocks/:id/questions", authRequired, async (req, res) => {
   if (used >= (+m.max_attempts || 1)) {
     return res.status(400).json({ error: "You have used all " + m.max_attempts + " attempt" + (m.max_attempts > 1 ? "s" : "") + " of this mock test." });
   }
-  let bank = await getWeeklyBank(m.subject_id);
-  if (!bank.length) {
-    const lec = await db.query(
-      "SELECT * FROM questions WHERE subject_id = $1 AND kind = 'lecture' ORDER BY topic_idx, sort",
-      [m.subject_id]
+  // NEW (Dec 2026): a mock with an exact question selection serves exactly
+  // those questions, in order (the 50-MCQ English/ASF/Pak Study mocks).
+  // Otherwise fall back to the weekly-bank slice as before.
+  let qs;
+  if (Array.isArray(m.question_ids) && m.question_ids.length) {
+    const { rows: picked } = await db.query(
+      "SELECT * FROM questions WHERE id = ANY($1::uuid[])",
+      [m.question_ids]
     );
-    bank = lec.rows;
+    const byId = {};
+    picked.forEach((q) => { byId[q.id] = q; });
+    qs = stripAnswers(m.question_ids.map((id) => byId[id]).filter(Boolean));
+    if (!qs.length) return res.status(404).json({ error: "This mock test has no questions yet." });
+  } else {
+    let bank = await getWeeklyBank(m.subject_id);
+    if (!bank.length) {
+      const lec = await db.query(
+        "SELECT * FROM questions WHERE subject_id = $1 AND kind = 'lecture' ORDER BY topic_idx, sort",
+        [m.subject_id]
+      );
+      bank = lec.rows;
+    }
+    if (!bank.length) return res.status(404).json({ error: "No questions for this subject yet." });
+    qs = stripAnswers(bank.slice(0, Math.max(1, +m.question_count || bank.length)));
   }
-  if (!bank.length) return res.status(404).json({ error: "No questions for this subject yet." });
-  const qs = stripAnswers(bank.slice(0, Math.max(1, +m.question_count || bank.length)));
   res.json({ title: m.title, time_minutes: qs.length, questions: qs });
 });
 
@@ -615,6 +754,35 @@ app.post("/api/admin/subject-mocks", authRequired, adminRequired, async (req, re
     console.error(e);
     res.status(400).json({ error: "Could not create the mock test. Check the subject." });
   }
+});
+
+// Admin: change a subject mock's open date / max attempts — e.g. move the
+// English mock from 13 Dec to another day. Changing the date closes or
+// reopens the mock at once (mockIsOpen reads the same column).
+app.patch("/api/admin/subject-mocks/:id", authRequired, adminRequired, async (req, res) => {
+  const { open_date, max_attempts } = req.body || {};
+  const sets = [];
+  const params = [];
+  if (open_date !== undefined) {
+    const date = open_date && /^\d{4}-\d{2}-\d{2}$/.test(open_date) ? open_date : null;
+    if (open_date && !date) return res.status(400).json({ error: "Date must be YYYY-MM-DD." });
+    params.push(date); sets.push("open_date = $" + params.length);
+  }
+  if (max_attempts !== undefined && max_attempts !== "" && max_attempts !== null) {
+    const n = parseInt(max_attempts, 10);
+    if (!Number.isFinite(n) || n < 1 || n > 3) {
+      return res.status(400).json({ error: "Max attempts must be 1, 2 or 3." });
+    }
+    params.push(n); sets.push("max_attempts = $" + params.length);
+  }
+  if (!sets.length) return res.status(400).json({ error: "Nothing to update." });
+  params.push(req.params.id);
+  const { rows } = await db.query(
+    "UPDATE subject_mocks SET " + sets.join(", ") + " WHERE id = $" + params.length + " RETURNING *",
+    params
+  );
+  if (!rows.length) return res.status(404).json({ error: "Mock test not found." });
+  res.json(rows[0]);
 });
 
 app.delete("/api/admin/subject-mocks/:id", authRequired, adminRequired, async (req, res) => {
@@ -727,8 +895,11 @@ app.post("/api/results", authRequired, async (req, res) => {
       } else if (quiz_key.startsWith("asflec:")) {
         lockCheck = { subject: "asf", topic: +quiz_key.split(":")[1] };
       }
-      if (lockCheck && !(await isTopicUnlocked(req.user.id, lockCheck.subject, lockCheck.topic))) {
-        return res.status(403).json(lockError());
+      // Admins bypass the lock; students get the dated message when the
+      // topic is still date-locked.
+      if (lockCheck && req.user.role !== "admin") {
+        const lockErr = await lockErrorFor(req.user.id, lockCheck.subject, lockCheck.topic, false);
+        if (lockErr) return res.status(403).json(lockErr);
       }
       if (quiz_key === "mock:full") {
         const st = await mockStatus(req.user.id);
@@ -800,6 +971,24 @@ app.post("/api/results", authRequired, async (req, res) => {
            attempt_count = COALESCE(quiz_attempts.attempt_count, 1) + 1`,
         [req.user.id, quiz_key, score, total]
       );
+      // Quiz-gated unlocking (Dec 2026): submitting a lecture quiz marks
+      // that topic complete at once, so the next lecture opens. (It never
+      // fails the response — the result is already saved.)
+      if (quiz_key.startsWith("lec:") || quiz_key.startsWith("asflec:")) {
+        try {
+          const parts = quiz_key.split(":");
+          const subj = quiz_key.startsWith("asflec:") ? "asf" : parts[1];
+          const topic = quiz_key.startsWith("asflec:") ? +parts[1] : +parts[2];
+          if (subj && Number.isFinite(topic)) {
+            await db.query(
+              `INSERT INTO progress (student_id, subject_id, topic_idx, done)
+               VALUES ($1, $2, $3, true)
+               ON CONFLICT (student_id, subject_id, topic_idx) DO UPDATE SET done = true`,
+              [req.user.id, subj, topic]
+            );
+          }
+        } catch (e) { console.error("auto-mark complete failed:", e.message); }
+      }
     }
     res.json({
       result_id: saved[0].id,
@@ -821,6 +1010,26 @@ app.get("/api/results/mine", authRequired, async (req, res) => {
     [req.user.id]
   );
   res.json(rows);
+});
+
+// One past result WITH its per-question review — the report view
+// (My Results -> View report). A student sees only their own results;
+// the admin can open any student's report.
+app.get("/api/results/:id", authRequired, async (req, res) => {
+  const { rows } = await db.query(
+    "SELECT id, student_id, kind, subject, title, score, total, percentage, answers, taken_at FROM results WHERE id = $1",
+    [req.params.id]
+  );
+  if (!rows.length) return res.status(404).json({ error: "Result not found." });
+  if (req.user.role !== "admin" && rows[0].student_id !== req.user.id) {
+    return res.status(403).json({ error: "This result is not yours." });
+  }
+  const r = rows[0];
+  res.json({
+    result_id: r.id, kind: r.kind, subject: r.subject, title: r.title,
+    score: r.score, total: r.total, percentage: r.percentage,
+    taken_at: r.taken_at, review: r.answers || [],
+  });
 });
 
 app.get("/api/leaderboard", authRequired, async (req, res) => {
@@ -849,9 +1058,23 @@ app.get("/api/progress", authRequired, async (req, res) => {
 
 app.post("/api/progress", authRequired, async (req, res) => {
   const { subject, topic, done } = req.body || {};
-  // Marking a topic complete is also locked: the previous topic must be done.
-  if (done && !(await isTopicUnlocked(req.user.id, subject, +topic))) {
-    return res.status(403).json(lockError());
+  const isAdmin = req.user.role === "admin";
+  // Marking a topic complete is locked: the previous topic must be done
+  // and the topic must be open (date gate). Admins bypass.
+  if (done && !isAdmin) {
+    const lockErr = await lockErrorFor(req.user.id, subject, +topic, false);
+    if (lockErr) return res.status(403).json(lockErr);
+    // Quiz gate (Dec 2026): a topic can only be marked complete after its
+    // lecture quiz has been attempted — the quiz is what opens the next
+    // lecture. Topics with no lecture quiz at all (e.g. the 100-MCQs video)
+    // stay manually completable.
+    const { rows: qc } = await db.query(
+      "SELECT COUNT(*) AS c FROM questions WHERE subject_id = $1 AND kind = 'lecture' AND topic_idx = $2",
+      [subject, +topic]
+    );
+    if (+qc.rows[0].c > 0 && !(await hasLectureQuizAttempt(req.user.id, subject, +topic))) {
+      return res.status(403).json({ error: "Pehle is lecture ka quiz do — quiz attempt karne ke baad hi topic complete hoga." });
+    }
   }
   await db.query(
     `INSERT INTO progress (student_id, subject_id, topic_idx, done)

@@ -386,10 +386,14 @@ async function call(method, path, token, body) {
     ok("admin pins", r.status === 200);
     r = await call("GET", "/api/chat/pins", s1Tok);
     ok("pinned message listed", r.status === 200 && r.body.length === 1 && r.body[0].id === msgYt);
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    ok("message shows pinned true after pin (pin-button state)", r.body.messages.some((m) => m.id === msgYt && m.pinned === true));
     r = await call("DELETE", "/api/chat/messages/" + msgYt + "/pin", adminTok);
     ok("admin unpins", r.status === 200);
     r = await call("GET", "/api/chat/pins", s1Tok);
     ok("pin list empty after unpin", r.body.length === 0);
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    ok("message shows pinned false after unpin (pin-button state)", r.body.messages.some((m) => m.id === msgYt && m.pinned === false));
 
     // Mute: timed, blocks posting, unmute restores
     r = await call("POST", "/api/admin/chat/mute", adminTok, { student_id: S1_ID, duration_hours: 1, reason: "fazool chat" });
@@ -402,6 +406,8 @@ async function call(method, path, token, body) {
     ok("invalid mute duration rejected", r.status === 400);
     r = await call("DELETE", "/api/admin/chat/mute/" + S1_ID, adminTok);
     ok("admin unmutes", r.status === 200);
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    ok("muted_until cleared after unmute (notice hides)", r.body.muted_until == null);
     r = await call("POST", "/api/chat/messages", s1Tok, { body: "Wapas aa gaya" });
     ok("posting works after unmute", r.status === 201);
 
@@ -410,10 +416,14 @@ async function call(method, path, token, body) {
     ok("announcement mode on", r.status === 200 && r.body.settings.announcement_only === true);
     r = await call("POST", "/api/chat/messages", s1Tok, { body: "koi sun raha hai?" });
     ok("student blocked in announcement mode", r.status === 403);
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    ok("announcement_only flag returned for the notice", r.status === 200 && r.body.settings && r.body.settings.announcement_only === true);
     r = await call("POST", "/api/chat/messages", adminTok, { body: "Kal test hai — sab tayyar raho" });
     ok("admin can post in announcement mode", r.status === 201 && r.body.display_id === "Admin" && r.body.sender_type === "admin");
     r = await call("POST", "/api/admin/chat/settings", adminTok, { announcement_only: false, slow_mode_seconds: 0 });
     ok("announcement mode off", r.status === 200);
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    ok("announcement_only false after mode off (notice hides)", r.body.settings.announcement_only === false);
 
     // Search
     r = await call("GET", "/api/chat/messages?q=video", s1Tok);
