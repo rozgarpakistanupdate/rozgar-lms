@@ -299,13 +299,14 @@
     stopChatPoll();
     chatMsgMap = {};
     chatMsgs = [];
-    chatPins = [];
     chatOldest = null;
     chatHasMore = false;
     chatReplyTo = null;
     chatEditId = null;
     chatSearchQ = "";
     chatSearching = false;
+    chatOverlayMode = "";
+    chatOverlayItems = [];
   }
   function ensureSchedule() {
     if (scheduleLoaded) return Promise.resolve(scheduleData);
@@ -2252,7 +2253,6 @@
   var chatTimer = null;
   var chatMsgMap = {};   // id -> message (latest copy of every loaded message)
   var chatMsgs = [];     // chatMsgMap values, oldest first
-  var chatPins = [];
   var chatSettings = { announcement_only: false, slow_mode_seconds: 30 };
   var chatMutedUntil = null;
   var chatOldest = null; // {created_at, id} of the oldest loaded message
@@ -2261,6 +2261,14 @@
   var chatEditId = null;
   var chatSearchQ = "";
   var chatSearching = false;
+  // Overlay views (search / pins / mentions) replace the live list until
+  // the user goes back to the chat. Overlay items are the same shaped
+  // messages as the live list, so reply/react/edit/delete work on them too.
+  var chatOverlayMode = ""; // "", "search", "pins", "mentions"
+  var chatOverlayItems = [];
+  var chatOverlayTitle = "";
+  var chatOverlayEmpty = "";
+  var chatMenuDocBound = false;
   var chatMediaRecorder = null;
   var chatVoiceChunks = [];
   var chatVoiceTimer = null;
@@ -2389,6 +2397,9 @@
   function renderChatList() {
     var list = $("chatList");
     if (!list) return;
+    // An overlay (search / pins / mentions) owns the list until the user
+    // goes back — never let a live refresh wipe it.
+    if (chatOverlayMode) { renderChatOverlay(); return; }
     var atBottom = chatListAtBottom();
     if (!chatMsgs.length) {
       list.innerHTML = '<div class="card empty" style="margin:0.8rem;"><h3 style="margin:0 0 0.4rem; color:var(--ink);">No messages yet</h3><p style="margin:0;">Say Assalam o Alaikum — start the conversation. Sirf study ki baatein, aur YouTube video ke links ke ilawa koi link allowed nahi hai.</p></div>';
@@ -2405,19 +2416,82 @@
     }
     if (atBottom) scrollChatBottom();
   }
-  function renderChatPins() {
-    var bar = $("chatPinBar");
-    if (!bar) return;
-    if (!chatPins.length) { bar.innerHTML = ""; return; }
-    bar.innerHTML = '<div class="card chat-pin-bar">' + chatPins.map(function (m) {
-      return '<div class="chat-pin-item"><span>📌</span><div><b>' + esc(m.display_id) + "</b> " + esc(chatReplyPreview(m)) + "</div></div>";
-    }).join("") + "</div>";
+  // Keep one message object in both stores: the live map and the overlay
+  // list (search / pins / mentions) when it shows the same message.
+  function setChatMsg(m) {
+    chatMsgMap[m.id] = m;
+    for (var i = 0; i < chatOverlayItems.length; i++) {
+      if (chatOverlayItems[i].id === m.id) chatOverlayItems[i] = m;
+    }
+    syncChatMsgs();
   }
-  function loadChatPins() {
+  function removeChatMsg(id) {
+    delete chatMsgMap[id];
+    chatOverlayItems = chatOverlayItems.filter(function (x) { return x.id !== id; });
+    syncChatMsgs();
+  }
+  // Overlay views: search results, pinned messages, mentions. They replace
+  // the live list (and stop polling) until the user goes back to the chat.
+  function showChatOverlay(mode, title, items, emptyText) {
+    chatOverlayMode = mode;
+    chatOverlayTitle = title;
+    chatOverlayItems = items || [];
+    chatOverlayEmpty = emptyText || "Kuch nahi mila.";
+    chatSearching = true;
+    stopChatPoll();
+    renderChatOverlay();
+  }
+  function renderChatOverlay() {
+    var list = $("chatList");
+    if (!list) return;
+    var html = '<div class="chat-overlay-bar"><button class="btn small ghost" id="chatOverlayBack">← Back to chat</button><b>' + esc(chatOverlayTitle) + "</b></div>";
+    if (!chatOverlayItems.length) {
+      html += '<div class="card empty" style="margin:0.8rem;"><p style="margin:0;">' + esc(chatOverlayEmpty) + "</p></div>";
+    } else {
+      html += chatOverlayItems.map(function (m) {
+        var h = chatMsgHTML(m);
+        if (chatOverlayMode === "mentions") {
+          h += '<div style="text-align:right; padding:0 0 0.5rem;"><button class="btn small ghost" data-jump="' + m.id + '">Go to message →</button></div>';
+        }
+        return h;
+      }).join("");
+    }
+    list.innerHTML = html;
+    var back = $("chatOverlayBack");
+    if (back) back.addEventListener("click", backToChatLive);
+  }
+  function openChatPins() {
     apiOrNull("/api/chat/pins").then(function (pins) {
-      chatPins = pins || [];
-      renderChatPins();
+      showChatOverlay("pins", "Pinned messages", pins || [], "Koi pinned message nahi hai.");
     });
+  }
+  function openChatMentions() {
+    apiOrNull("/api/chat/mentions").then(function (mentions) {
+      showChatOverlay("mentions", "Mentions — jahan aap ko tag kiya gaya", mentions || [], "Aap ko abhi tak kisi ne tag nahi kiya.");
+    });
+  }
+  // Jump from the Mentions list to a message in the live chat: go back to
+  // the live list, load older pages until the message appears, then scroll
+  // to it and flash it. If it is gone (deleted / hidden), say so.
+  function jumpToChatMessage(id) {
+    backToChatLive();
+    var tries = 0;
+    function attempt() {
+      var el = document.querySelector('[data-msg="' + id + '"]');
+      if (el) {
+        el.scrollIntoView({ block: "center" });
+        el.classList.add("chat-flash");
+        setTimeout(function () { el.classList.remove("chat-flash"); }, 2500);
+        return;
+      }
+      if (tries++ >= 12 || !chatHasMore) {
+        toast("Ye message ab chat mein nahi hai (delete ho gaya).");
+        return;
+      }
+      loadChatOlder();
+      setTimeout(attempt, 600);
+    }
+    setTimeout(attempt, 500);
   }
   function loadChat(initial) {
     if (chatSearching) return;
@@ -2447,48 +2521,40 @@
   }
   function loadChatSearch(q) {
     chatSearchQ = q;
-    chatSearching = true;
-    stopChatPoll();
     var list = $("chatList");
     if (list) list.innerHTML = skeletonHTML(3);
     var more = $("chatMore");
     if (more) more.innerHTML = "";
     apiOrNull("/api/chat/messages?q=" + encodeURIComponent(q)).then(function (j) {
       if (!j || !j.messages) return;
-      var box = $("chatList");
-      if (!box) return;
-      if (!j.messages.length) {
-        box.innerHTML = '<div class="card empty" style="margin:0.8rem;"><p style="margin:0;">"' + esc(q) + '" — koi message nahi mila.</p></div>';
-      } else {
-        box.innerHTML = j.messages.map(chatMsgHTML).join("");
-      }
+      showChatOverlay("search", 'Search: "' + q + '"', j.messages, '"' + q + '" — koi message nahi mila.');
       var back = $("chatSearchClear");
       if (back) back.classList.remove("hidden");
     });
   }
   function backToChatLive() {
     chatSearching = false;
+    chatOverlayMode = "";
+    chatOverlayItems = [];
     chatSearchQ = "";
     var inp = $("chatSearchInput");
     if (inp) inp.value = "";
     var back = $("chatSearchClear");
     if (back) back.classList.add("hidden");
+    var row = $("chatSearchRow");
+    if (row) row.classList.add("hidden");
     loadChat(true);
     startChatPoll();
   }
   function updateChatComposerState() {
-    var input = $("chatInput"), send = $("chatSendBtn"), note = $("chatComposerNote");
+    var input = $("chatInput"), send = $("chatSendBtn"), mic = $("chatVoiceBtn");
     if (!input || !send) return;
     var isAdmin = session && session.role === "admin";
     var muted = chatMutedUntil && new Date(chatMutedUntil).getTime() > Date.now();
     var announce = chatSettings.announcement_only && !isAdmin;
     input.disabled = !!(muted || announce);
     send.disabled = !!(muted || announce);
-    if (!note) return;
-    if (announce) note.textContent = "Announcement mode on hai — sirf admin message kar sakta hai.";
-    else if (muted) note.textContent = "Aap ko " + new Date(chatMutedUntil).toLocaleString() + " tak restrict kiya gaya hai. Aap chat parh sakte hain, likh nahi sakte.";
-    else if (chatSettings.slow_mode_seconds > 0) note.textContent = "Slow mode: " + chatSettings.slow_mode_seconds + " second mein sirf 1 message. Links allowed nahi hain — sirf YouTube video ka link share kar sakte hain.";
-    else note.textContent = "Links allowed nahi hain — sirf YouTube video ka link share kar sakte hain.";
+    if (mic) mic.disabled = !!(muted || announce);
   }
   function cancelChatReply() {
     chatReplyTo = null;
@@ -2509,8 +2575,7 @@
     if (!text) { toast("Message likhein."); return; }
     if (chatEditId) {
       api("/api/chat/messages/" + chatEditId, { method: "PATCH", body: { body: text } }).then(function (m) {
-        chatMsgMap[m.id] = m;
-        syncChatMsgs();
+        setChatMsg(m);
         renderChatList();
         cancelChatEdit();
         toast("Message edited.");
@@ -2520,8 +2585,7 @@
     var body = { body: text };
     if (chatReplyTo) body.reply_to_id = chatReplyTo.id;
     api("/api/chat/messages", { method: "POST", body: body }).then(function (m) {
-      chatMsgMap[m.id] = m;
-      syncChatMsgs();
+      setChatMsg(m);
       renderChatList();
       scrollChatBottom();
       input.value = "";
@@ -2531,8 +2595,7 @@
   }
   function sendChatSticker(stickerId) {
     api("/api/chat/messages", { method: "POST", body: { kind: "sticker", body: stickerId } }).then(function (m) {
-      chatMsgMap[m.id] = m;
-      syncChatMsgs();
+      setChatMsg(m);
       renderChatList();
       scrollChatBottom();
       loadChat(false);
@@ -2545,8 +2608,7 @@
     var reader = new FileReader();
     reader.onload = function () {
       api("/api/chat/messages", { method: "POST", body: { kind: "photo", media_data: reader.result } }).then(function (m) {
-        chatMsgMap[m.id] = m;
-        syncChatMsgs();
+        setChatMsg(m);
         renderChatList();
         scrollChatBottom();
         loadChat(false);
@@ -2590,8 +2652,7 @@
         var reader = new FileReader();
         reader.onload = function () {
           api("/api/chat/messages", { method: "POST", body: { kind: "voice", media_data: reader.result } }).then(function (m) {
-            chatMsgMap[m.id] = m;
-            syncChatMsgs();
+            setChatMsg(m);
             renderChatList();
             scrollChatBottom();
             loadChat(false);
@@ -2685,35 +2746,152 @@
     }
     if (back) back.addEventListener("click", backToChatLive);
   }
+  // ---- per-message actions (shared by the inline buttons, the swipe
+  // gesture and the long-press sheet) ----
+  function startChatReply(m) {
+    if (!m) return;
+    chatReplyTo = m;
+    var bar = $("chatReplyBar");
+    if (bar) {
+      bar.innerHTML = '<span>Replying to <b>' + esc(m.display_id) + "</b>: " + esc(chatReplyPreview(m)) + '</span> <button class="chat-act" id="chatReplyCancel">Cancel</button>';
+      bar.classList.remove("hidden");
+      var c = $("chatReplyCancel");
+      if (c) c.addEventListener("click", cancelChatReply);
+    }
+    var inp = $("chatInput");
+    if (inp) inp.focus();
+  }
+  function startChatEdit(m) {
+    if (!m) return;
+    chatEditId = m.id;
+    var bar = $("chatEditBar");
+    if (bar) {
+      bar.innerHTML = '<span>Editing your message (10 minute ke andar)</span> <button class="chat-act" id="chatEditCancel">Cancel</button>';
+      bar.classList.remove("hidden");
+      var c = $("chatEditCancel");
+      if (c) c.addEventListener("click", cancelChatEdit);
+    }
+    var inp = $("chatInput");
+    if (inp) { inp.value = m.body || ""; inp.focus(); }
+  }
+  function toggleReactPicker(id) {
+    var list = $("chatList");
+    if (!list) return;
+    list.querySelectorAll("[data-picker]").forEach(function (p) {
+      if (p.getAttribute("data-picker") === id) p.classList.toggle("hidden");
+      else p.classList.add("hidden");
+    });
+  }
+  function toggleChatPin(id) {
+    var isPinned = chatMsgMap[id] && chatMsgMap[id].pinned;
+    api("/api/chat/messages/" + id + "/pin", { method: isPinned ? "DELETE" : "POST" }).then(function () {
+      loadChat(false);
+    }).catch(function (err) { toast(err.message); });
+  }
+  function deleteChatMessageEveryone(id) {
+    openConfirm("Delete this message for everyone?", "Yes, Delete", function () {
+      api("/api/chat/messages/" + id, { method: "DELETE" }).then(function () {
+        removeChatMsg(id);
+        renderChatList();
+        toast("Message deleted.");
+      }).catch(function (err) { toast(err.message); });
+    });
+  }
+  function deleteChatMessageForMe(id) {
+    api("/api/chat/messages/" + id + "/hide", { method: "POST" }).then(function () {
+      removeChatMsg(id);
+      renderChatList();
+      toast("Message aap ke liye delete ho gaya.");
+    }).catch(function (err) { toast(err.message); });
+  }
+  // Delete choice: "Delete for everyone" (own message, or any message for
+  // the admin) and "Delete for me" (any message, only for me).
+  function askDeleteMessage(id) {
+    var m = chatMsgMap[id];
+    if (!m) return;
+    var canEveryone = m.mine || (session && session.role === "admin");
+    openChatMsgSheet(
+      '<div class="chat-sheet-title">Delete message</div>' +
+      (canEveryone ? '<button class="chat-sheet-btn danger" data-sheet-del-everyone="' + id + '">Delete for everyone</button>' : "") +
+      '<button class="chat-sheet-btn" data-sheet-del-me="' + id + '">Delete for me</button>' +
+      '<button class="chat-sheet-btn" data-sheet-cancel>Cancel</button>'
+    );
+  }
+  function openChatMsgSheet(html) {
+    var sheet = $("chatMsgSheet");
+    var body = $("chatSheetBody");
+    if (!sheet || !body) return;
+    body.innerHTML = html;
+    sheet.classList.remove("hidden");
+  }
+  function closeChatMsgSheet() {
+    var sheet = $("chatMsgSheet");
+    if (sheet) sheet.classList.add("hidden");
+  }
+  // Long-press / right-click menu (WhatsApp-style): Reply, React, Edit
+  // (own message, within 10 min), Delete, Pin (admin).
+  function openChatMsgMenu(id) {
+    var m = chatMsgMap[id];
+    if (!m) return;
+    var canEdit = m.mine && m.kind === "text" && (Date.now() - new Date(m.created_at).getTime() < 10 * 60 * 1000);
+    var isAdmin = session && session.role === "admin";
+    var html = '<div class="chat-sheet-title">' + esc(m.display_id) + " · " + fmtChatTime(m.created_at) + "</div>" +
+      '<button class="chat-sheet-btn" data-sheet-reply="' + id + '">↩ Reply</button>' +
+      '<div class="chat-sheet-reacts">' + REACTION_EMOJIS.map(function (e) {
+        return '<button class="chat-react-pick" data-sheet-react="' + id + '" data-emoji="' + e + '">' + e + "</button>";
+      }).join("") + "</div>" +
+      (canEdit ? '<button class="chat-sheet-btn" data-sheet-edit="' + id + '">✏️ Edit</button>' : "") +
+      '<button class="chat-sheet-btn" data-sheet-del="' + id + '">🗑 Delete…</button>' +
+      (isAdmin ? '<button class="chat-sheet-btn" data-sheet-pin="' + id + '">' + (m.pinned ? "Unpin" : "📌 Pin") + "</button>" : "") +
+      '<button class="chat-sheet-btn" data-sheet-cancel>Cancel</button>';
+    openChatMsgSheet(html);
+  }
+  function bindChatSheet() {
+    var sheet = $("chatMsgSheet");
+    if (!sheet) return;
+    sheet.addEventListener("click", function (e) {
+      if (e.target.id === "chatSheetBackdrop") { closeChatMsgSheet(); return; }
+      var cancel = e.target.closest("[data-sheet-cancel]");
+      if (cancel) { closeChatMsgSheet(); return; }
+      var reply = e.target.closest("[data-sheet-reply]");
+      if (reply) { closeChatMsgSheet(); startChatReply(chatMsgMap[reply.getAttribute("data-sheet-reply")]); return; }
+      var react = e.target.closest("[data-sheet-react]");
+      if (react) {
+        var rid = react.getAttribute("data-sheet-react");
+        var emoji = react.getAttribute("data-emoji");
+        closeChatMsgSheet();
+        api("/api/chat/messages/" + rid + "/react", { method: "POST", body: { emoji: emoji } }).then(function (j) {
+          if (chatMsgMap[rid]) {
+            chatMsgMap[rid].reactions = j.reactions || [];
+            setChatMsg(chatMsgMap[rid]);
+            renderChatList();
+          }
+        }).catch(function (err) { toast(err.message); });
+        return;
+      }
+      var edit = e.target.closest("[data-sheet-edit]");
+      if (edit) { closeChatMsgSheet(); startChatEdit(chatMsgMap[edit.getAttribute("data-sheet-edit")]); return; }
+      var del = e.target.closest("[data-sheet-del]");
+      if (del) { askDeleteMessage(del.getAttribute("data-sheet-del")); return; }
+      var delEv = e.target.closest("[data-sheet-del-everyone]");
+      if (delEv) { closeChatMsgSheet(); deleteChatMessageEveryone(delEv.getAttribute("data-sheet-del-everyone")); return; }
+      var delMe = e.target.closest("[data-sheet-del-me]");
+      if (delMe) { closeChatMsgSheet(); deleteChatMessageForMe(delMe.getAttribute("data-sheet-del-me")); return; }
+      var pin = e.target.closest("[data-sheet-pin]");
+      if (pin) { closeChatMsgSheet(); toggleChatPin(pin.getAttribute("data-sheet-pin")); return; }
+    });
+  }
   function bindChatList() {
     var list = $("chatList");
     if (!list) return;
     list.addEventListener("click", function (e) {
+      // Tapping a mention's "Go to message" button jumps to it in the chat.
+      var jumpBtn = e.target.closest("[data-jump]");
+      if (jumpBtn) { jumpToChatMessage(jumpBtn.getAttribute("data-jump")); return; }
       var replyBtn = e.target.closest("[data-reply]");
-      if (replyBtn) {
-        var m = chatMsgMap[replyBtn.getAttribute("data-reply")];
-        if (!m) return;
-        chatReplyTo = m;
-        var bar = $("chatReplyBar");
-        if (bar) {
-          bar.innerHTML = '<span>Replying to <b>' + esc(m.display_id) + "</b>: " + esc(chatReplyPreview(m)) + '</span> <button class="chat-act" id="chatReplyCancel">Cancel</button>';
-          bar.classList.remove("hidden");
-          var c = $("chatReplyCancel");
-          if (c) c.addEventListener("click", cancelChatReply);
-        }
-        var inp = $("chatInput");
-        if (inp) inp.focus();
-        return;
-      }
+      if (replyBtn) { startChatReply(chatMsgMap[replyBtn.getAttribute("data-reply")]); return; }
       var pickBtn = e.target.closest("[data-reactpick]");
-      if (pickBtn) {
-        var id = pickBtn.getAttribute("data-reactpick");
-        list.querySelectorAll("[data-picker]").forEach(function (p) {
-          if (p.getAttribute("data-picker") === id) p.classList.toggle("hidden");
-          else p.classList.add("hidden");
-        });
-        return;
-      }
+      if (pickBtn) { toggleReactPicker(pickBtn.getAttribute("data-reactpick")); return; }
       var reactBtn = e.target.closest("[data-react]");
       if (reactBtn) {
         var rid = reactBtn.getAttribute("data-react");
@@ -2721,59 +2899,109 @@
         api("/api/chat/messages/" + rid + "/react", { method: "POST", body: { emoji: emoji } }).then(function (j) {
           if (chatMsgMap[rid]) {
             chatMsgMap[rid].reactions = j.reactions || [];
+            setChatMsg(chatMsgMap[rid]);
             renderChatList();
           }
         }).catch(function (err) { toast(err.message); });
         return;
       }
       var editBtn = e.target.closest("[data-edit]");
-      if (editBtn) {
-        var em = chatMsgMap[editBtn.getAttribute("data-edit")];
-        if (!em) return;
-        chatEditId = em.id;
-        var bar2 = $("chatEditBar");
-        if (bar2) {
-          bar2.innerHTML = '<span>Editing your message (10 minute ke andar)</span> <button class="chat-act" id="chatEditCancel">Cancel</button>';
-          bar2.classList.remove("hidden");
-          var c2 = $("chatEditCancel");
-          if (c2) c2.addEventListener("click", cancelChatEdit);
-        }
-        var inp2 = $("chatInput");
-        if (inp2) { inp2.value = em.body || ""; inp2.focus(); }
-        return;
-      }
+      if (editBtn) { startChatEdit(chatMsgMap[editBtn.getAttribute("data-edit")]); return; }
       var delBtn = e.target.closest("[data-del]");
-      if (delBtn) {
-        var did = delBtn.getAttribute("data-del");
-        openConfirm("Delete this message?", "Yes, Delete", function () {
-          api("/api/chat/messages/" + did, { method: "DELETE" }).then(function () {
-            delete chatMsgMap[did];
-            syncChatMsgs();
-            renderChatList();
-            loadChatPins();
-            toast("Message deleted.");
-          }).catch(function (err) { toast(err.message); });
-        });
-        return;
-      }
+      if (delBtn) { askDeleteMessage(delBtn.getAttribute("data-del")); return; }
       var pinBtn = e.target.closest("[data-pin]");
-      if (pinBtn) {
-        var pid = pinBtn.getAttribute("data-pin");
-        var isPinned = chatMsgMap[pid] && chatMsgMap[pid].pinned;
-        api("/api/chat/messages/" + pid + "/pin", { method: isPinned ? "DELETE" : "POST" }).then(function () {
-          loadChatPins();
-          loadChat(false);
-        }).catch(function (err) { toast(err.message); });
-        return;
-      }
+      if (pinBtn) { toggleChatPin(pinBtn.getAttribute("data-pin")); return; }
     });
+    // Swipe right on a message to reply (WhatsApp-style, touch screens).
+    var touch = null;
+    list.addEventListener("touchstart", function (e) {
+      if (e.touches.length !== 1) { touch = null; return; }
+      var el = e.target.closest(".chat-msg");
+      if (!el) { touch = null; return; }
+      var t = e.touches[0];
+      touch = { id: el.getAttribute("data-msg"), x0: t.clientX, y0: t.clientY, x: t.clientX, y: t.clientY, long: false, timer: null };
+      touch.timer = setTimeout(function () {
+        if (touch) { touch.long = true; openChatMsgMenu(touch.id); }
+      }, 550);
+    }, { passive: true });
+    list.addEventListener("touchmove", function (e) {
+      if (!touch) return;
+      var t = e.touches[0];
+      touch.x = t.clientX; touch.y = t.clientY;
+      if ((Math.abs(t.clientX - touch.x0) > 12 || Math.abs(t.clientY - touch.y0) > 12) && touch.timer) {
+        clearTimeout(touch.timer); touch.timer = null;
+      }
+    }, { passive: true });
+    list.addEventListener("touchend", function () {
+      if (!touch) return;
+      if (touch.timer) clearTimeout(touch.timer);
+      var dx = touch.x - touch.x0, dy = touch.y - touch.y0;
+      var wasLong = touch.long, id = touch.id;
+      touch = null;
+      if (wasLong) return;
+      if (dx > 70 && Math.abs(dy) < 50) startChatReply(chatMsgMap[id]);
+    }, { passive: true });
+    // Long-press on desktop: right-click a message for the same options.
+    list.addEventListener("contextmenu", function (e) {
+      var el = e.target.closest(".chat-msg");
+      if (!el) return;
+      e.preventDefault();
+      openChatMsgMenu(el.getAttribute("data-msg"));
+    });
+  }
+  function bindChatHeader() {
+    var menuBtn = $("chatMenuBtn"), menu = $("chatMenu");
+    if (menuBtn && menu) {
+      menuBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        menu.classList.toggle("hidden");
+      });
+      menu.addEventListener("click", function (e) {
+        var item = e.target.closest("[data-menu]");
+        if (!item) return;
+        menu.classList.add("hidden");
+        var what = item.getAttribute("data-menu");
+        if (what === "search") openChatSearch();
+        else if (what === "pins") openChatPins();
+        else if (what === "mentions") openChatMentions();
+      });
+      // Close the menu on any tap outside it (bound once — renderChat runs
+      // again on every chat visit, but the document listener must not pile up).
+      if (!chatMenuDocBound) {
+        chatMenuDocBound = true;
+        document.addEventListener("click", function (e) {
+          var m2 = $("chatMenu");
+          var b2 = $("chatMenuBtn");
+          if (!m2 || m2.classList.contains("hidden")) return;
+          if (m2.contains(e.target) || (b2 && b2.contains(e.target))) return;
+          m2.classList.add("hidden");
+        });
+      }
+    }
+    var pinBtn = $("chatPinBtn");
+    if (pinBtn) pinBtn.addEventListener("click", openChatPins);
+  }
+  function openChatSearch() {
+    var row = $("chatSearchRow");
+    if (row) row.classList.remove("hidden");
+    var inp = $("chatSearchInput");
+    if (inp) inp.focus();
   }
   function renderChat() {
     var content = $("content");
-    content.innerHTML = backBarHTML() + '<div class="section-title"><h3>Community Chat</h3><span class="chip">Students group</span></div>' +
-      '<div id="chatPinBar"></div>' +
+    content.innerHTML = backBarHTML() +
+      '<div class="card chat-header">' +
+      '<img class="chat-header-logo" src="assets/logo.png" alt="Rozgar Pakistan Update logo" />' +
+      '<div class="chat-header-text"><b>Community Chat</b><span>Students group — sirf study ki baatein, sawal aur YouTube lecture links</span></div>' +
+      '<button class="chat-icon-btn" id="chatPinBtn" title="Pinned messages">📌</button>' +
+      '<button class="chat-icon-btn" id="chatMenuBtn" title="Menu" aria-label="Chat menu">⋮</button>' +
+      '<div class="chat-menu hidden" id="chatMenu">' +
+      '<button class="chat-menu-item" data-menu="search">🔍 Search messages</button>' +
+      '<button class="chat-menu-item" data-menu="pins">📌 Pinned messages</button>' +
+      '<button class="chat-menu-item" data-menu="mentions">📣 Mentions</button>' +
+      "</div></div>" +
       '<div class="card chat-wrap">' +
-      '<div class="chat-search"><input class="input" id="chatSearchInput" placeholder="Purane messages search karein…" value="' + esc(chatSearchQ) + '" /><button class="btn small ghost" id="chatSearchBtn">Search</button><button class="btn small ghost hidden" id="chatSearchClear">Back to chat</button></div>' +
+      '<div class="chat-search hidden" id="chatSearchRow"><input class="input" id="chatSearchInput" placeholder="Purane messages search karein…" value="' + esc(chatSearchQ) + '" /><button class="btn small ghost" id="chatSearchBtn">Search</button><button class="btn small ghost hidden" id="chatSearchClear">Back to chat</button></div>' +
       '<div id="chatList" class="chat-list">' + skeletonHTML(3) + "</div>" +
       '<div id="chatMore" style="text-align:center; padding:0.4rem 0 0.8rem;"></div>' +
       '<div class="chat-composer" id="chatComposer">' +
@@ -2783,23 +3011,24 @@
       '<button class="chat-tool-btn" id="chatEmojiBtn" title="Emoji">😊</button>' +
       '<button class="chat-tool-btn" id="chatStickerBtn" title="Stickers">🎨</button>' +
       '<button class="chat-tool-btn" id="chatPhotoBtn" title="Photo">📷</button>' +
-      '<button class="chat-tool-btn" id="chatVoiceBtn" title="Voice note">🎤</button>' +
       '<input class="input" id="chatInput" placeholder="Message likhein…" autocomplete="off" maxlength="2000" />' +
-      '<button class="btn gold small" id="chatSendBtn">Send</button>' +
+      '<button class="chat-tool-btn" id="chatVoiceBtn" title="Voice note">🎤</button>' +
+      '<button class="btn gold chat-send-btn" id="chatSendBtn" title="Send" aria-label="Send">➤</button>' +
       "</div>" +
       '<div id="chatEmojiPanel" class="chat-panel hidden"></div>' +
       '<div id="chatStickerPanel" class="chat-panel hidden"></div>' +
       '<div id="chatVoiceBar" class="chat-voice-bar hidden"><span class="chat-rec-dot"></span><span id="chatVoiceTime">00:00</span><span style="color:var(--muted); font-size:0.88rem;">Recording… max 2 minute</span><button class="btn small gold" id="chatVoiceStop">Stop &amp; Send</button><button class="btn small ghost" id="chatVoiceCancel">Cancel</button></div>' +
       '<input type="file" id="chatPhotoInput" accept="image/*" class="hidden" />' +
-      '<p class="note" id="chatComposerNote" style="margin:0.5rem 0 0;"></p>' +
-      "</div></div>";
+      "</div></div>" +
+      '<div id="chatMsgSheet" class="chat-sheet hidden"><div class="chat-sheet-backdrop" id="chatSheetBackdrop"></div><div class="chat-sheet-body" id="chatSheetBody"></div></div>';
     bindBackBar();
-    loadChatPins();
     loadChat(true);
     startChatPoll();
     bindChatComposer();
     bindChatSearch();
     bindChatList();
+    bindChatHeader();
+    bindChatSheet();
   }
 
   function downloadCsv(filename, rows) {
