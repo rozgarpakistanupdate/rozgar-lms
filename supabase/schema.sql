@@ -869,3 +869,16 @@ CREATE TABLE IF NOT EXISTS chat_settings (
 INSERT INTO chat_settings (id, announcement_only, slow_mode_seconds)
 VALUES (1, false, 30)
 ON CONFLICT (id) DO NOTHING;
+
+-- ============================================================
+-- Community Chat v2 (4 Dec 2026) — "Delete for me".
+-- Same table as supabase/chat_migration_v2.sql (run that file on the
+-- LIVE database; this keeps a fresh schema.sql setup complete).
+-- ============================================================
+CREATE TABLE IF NOT EXISTS chat_hidden (
+  message_id uuid NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+  student_id uuid NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (message_id, student_id)
+);
+CREATE INDEX IF NOT EXISTS idx_chat_hidden_student ON chat_hidden (student_id);
