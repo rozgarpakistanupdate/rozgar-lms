@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS students (
   status        text NOT NULL DEFAULT 'Active' CHECK (status IN ('Active','Inactive')),
   whatsapp      text,
   notes         text,
-  fee           integer NOT NULL DEFAULT 1000,
+  fee           integer DEFAULT NULL,
   pay_date      date,
   screenshot_url text,
   joined        date NOT NULL DEFAULT CURRENT_DATE,
@@ -882,3 +882,19 @@ CREATE TABLE IF NOT EXISTS chat_hidden (
   PRIMARY KEY (message_id, student_id)
 );
 CREATE INDEX IF NOT EXISTS idx_chat_hidden_student ON chat_hidden (student_id);
+
+-- ============================================================
+-- Login logs (4 Dec 2026) — who logged in, when, from which device.
+-- Same table as supabase/migrations/login_logs_v1.sql (run that file
+-- on the LIVE database; this keeps a fresh schema.sql setup complete).
+-- device is a short human label parsed from the User-Agent header
+-- (e.g. "Android / Chrome Mobile") — never the raw User-Agent string,
+-- never an IP address. A deleted student's rows vanish via CASCADE.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS login_logs (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  student_id   uuid NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  logged_in_at timestamptz NOT NULL DEFAULT now(),
+  device       text NOT NULL DEFAULT 'Unknown device'
+);
+CREATE INDEX IF NOT EXISTS idx_login_logs_student ON login_logs (student_id, logged_in_at DESC);
