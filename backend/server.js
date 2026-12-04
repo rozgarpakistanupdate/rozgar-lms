@@ -244,47 +244,40 @@ app.get("/api/health", async (req, res) => {
   }
 });
 
-// Self-registration (also used by the admin panel form via the admin route).
-// Username must be unique (case-insensitive, no spaces); email unique if given.
+// Self-registration is CLOSED (user decision 2026-12-04 — it was never
+// approved; 46 students self-registered on 2026-12-04 while it was live).
+// Students are created ONLY by the admin via POST /api/admin/students
+// (and the admin bulk-create path). This route stays so a direct POST gets
+// a clear 403 instead of a silent 404 — it creates nothing.
 app.post("/api/auth/register", async (req, res) => {
-  try {
-    const { name, username, email, whatsapp, course, password, notes } = req.body || {};
-    if (!name || !username || !password) {
-      return res.status(400).json({ error: "Name, username and password are required." });
-    }
-    if (/\s/.test(username)) {
-      return res.status(400).json({ error: "Username cannot contain spaces." });
-    }
-    const pwErr = passwordError(password);
-    if (pwErr) {
-      return res.status(400).json({ error: pwErr });
-    }
-    const taken = await db.query(
-      "SELECT id FROM students WHERE lower(username) = lower($1) OR ($2 <> '' AND email IS NOT NULL AND email <> '' AND lower(email) = lower($2)) LIMIT 1",
-      [username, email || ""]
-    );
-    if (taken.rows.length) {
-      return res.status(400).json({ error: "Username or email already taken — choose another one." });
-    }
-    const hash = await hashPassword(password);
-    const { rows } = await db.query(
-      `INSERT INTO students (name, username, email, password_hash, password_plain, role, course, status, whatsapp, notes, fee, joined)
-       VALUES ($1, $2, $3, $4, $5, 'student', $6, 'Active', $7, $8, 1000, CURRENT_DATE) RETURNING *`,
-      [name.trim(), username.trim(), (email || "").trim() || null, hash, password, course || "asf", (whatsapp || "").trim(), (notes || "").trim()]
-    );
-    const user = publicUser(rows[0]);
-    res.status(201).json({ user, token: signToken(user) });
-  } catch (e) {
-    console.error(e);
-    // Blank email is stored as NULL (not ""), so several students can have
-    // no email. A race with the duplicate check above still surfaces as a
-    // UNIQUE violation — report it as "already taken", not a generic 500.
-    if (e.code === "23505") {
-      return res.status(400).json({ error: "Username or email already taken — choose another one." });
-    }
-    res.status(500).json({ error: "Registration failed. Please try again." });
-  }
+  return res.status(403).json({ error: "Registration is closed — ask the admin to create your account." });
 });
+
+// Short human device label from a User-Agent header — "Android / Chrome
+// Mobile", "Windows / Chrome", "iPhone / Safari". Only the short label is
+// stored in login_logs; the raw User-Agent string is never stored, and
+// neither is the IP address.
+function deviceLabel(ua) {
+  ua = ua || "";
+  var os = "Unknown device";
+  if (/Android/i.test(ua)) os = "Android";
+  else if (/iPad/i.test(ua)) os = "iPad";
+  else if (/iPhone|iPod/i.test(ua)) os = "iPhone";
+  else if (/Windows/i.test(ua)) os = "Windows";
+  else if (/Macintosh|Mac OS X/i.test(ua)) os = "Mac";
+  else if (/Linux/i.test(ua)) os = "Linux";
+  var browser = "";
+  if (/Edg\//i.test(ua)) browser = "Edge";
+  else if (/OPR\/|Opera/i.test(ua)) browser = "Opera";
+  else if (/Chrome\//i.test(ua)) browser = "Chrome";
+  else if (/Firefox\//i.test(ua)) browser = "Firefox";
+  else if (/Safari\//i.test(ua)) browser = "Safari";
+  if (!browser) return os;
+  // "Mobile" only matters on Android (desktop-mode Chrome on a phone
+  // reports the same UA without it); iPhone/iPad are mobile by nature.
+  var mobile = os === "Android" && /Mobile/i.test(ua) ? " Mobile" : "";
+  return os + " / " + browser + mobile;
+}
 
 app.post("/api/auth/login", async (req, res) => {
   try {
@@ -301,6 +294,17 @@ app.post("/api/auth/login", async (req, res) => {
       return res.status(403).json({ error: "Your account is inactive. Contact the admin on WhatsApp." });
     }
     const user = publicUser(row);
+    // Record the login (who, when, which device) for the Admin Panel's
+    // "Recent Logins" list. A logging failure must NEVER break the login
+    // itself, so this is inside try/catch and only logs to the console.
+    // Failed logins are never logged — this runs only after a successful
+    // password check. Admin logins are logged too (the admin is a row in
+    // students, same as everyone).
+    try {
+      await db.query("INSERT INTO login_logs (student_id, device) VALUES ($1, $2)", [row.id, deviceLabel(req.headers["user-agent"])]);
+    } catch (e) {
+      console.error("login log failed:", e && e.message ? e.message : e);
+    }
     res.json({ user, token: signToken(user) });
   } catch (e) {
     console.error(e);
@@ -1179,7 +1183,7 @@ app.post("/api/admin/students", authRequired, adminRequired, async (req, res) =>
     const { rows } = await db.query(
       `INSERT INTO students (name, username, email, password_hash, password_plain, role, course, status, whatsapp, notes, fee, pay_date, payment_method, screenshot_url, joined)
        VALUES ($1, $2, $3, $4, $5, 'student', $6, 'Active', $7, $8, $9, $10, $11, $12, CURRENT_DATE) RETURNING *`,
-      [name.trim(), username.trim(), (email || "").trim() || null, hash, password, course || "asf", (whatsapp || "").trim(), (notes || "").trim(), fee != null ? +fee : 1000, pay_date || null, (payment_method || "").trim() || null, screenshotUrl]
+      [name.trim(), username.trim(), (email || "").trim() || null, hash, password, course || "asf", (whatsapp || "").trim(), (notes || "").trim(), fee != null && fee !== "" ? +fee : null, pay_date || null, (payment_method || "").trim() || null, screenshotUrl]
     );
     res.status(201).json(publicUser(rows[0]));
   } catch (e) {
@@ -1292,6 +1296,18 @@ app.get("/api/admin/results", authRequired, adminRequired, async (req, res) => {
             r.score, r.total, r.percentage, r.taken_at
      FROM results r JOIN students s ON s.id = r.student_id
      ORDER BY r.taken_at DESC LIMIT 500`
+  );
+  res.json(rows);
+});
+
+// Recent logins for the Admin Panel: the latest 100 logins, newest first,
+// with the student's username + name. Admin only — students never see it.
+// (A deleted student's rows vanish via the CASCADE on login_logs.)
+app.get("/api/admin/login-logs", authRequired, adminRequired, async (req, res) => {
+  const { rows } = await db.query(
+    `SELECT l.id, l.student_id, l.logged_in_at, l.device, s.username, s.name
+     FROM login_logs l JOIN students s ON s.id = l.student_id
+     ORDER BY l.logged_in_at DESC, l.id DESC LIMIT 100`
   );
   res.json(rows);
 });

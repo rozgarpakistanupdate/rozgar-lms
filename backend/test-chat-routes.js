@@ -28,6 +28,7 @@ const store = {
   chat_hidden: [],
   chat_settings: { announcement_only: false, slow_mode_seconds: 30 },
   subject_mocks: [],
+  login_logs: [],
 };
 
 function seedStudent(id, username, name, role, password) {
@@ -35,7 +36,7 @@ function seedStudent(id, username, name, role, password) {
     id, username, name, email: null,
     password_hash: bcrypt.hashSync(password, 10),
     password_plain: password, role, course: "asf", status: "Active",
-    whatsapp: null, notes: null, fee: 1000, pay_date: null,
+    whatsapp: null, notes: null, fee: null, pay_date: null,
     payment_method: null, screenshot_url: null, joined: "2026-12-03",
     created_at: now(),
   });
@@ -79,8 +80,18 @@ const fakeDb = {
       const s = store.students.find((x) => x.username.toLowerCase() === String(params[0]).toLowerCase());
       return { rows: s ? [{ id: s.id }] : [] };
     }
-    if (/INSERT INTO students \(name, username, email, password_hash, password_plain, role, course, status, fee, joined\)/.test(t)) {
-      return { rows: [], rowCount: 0 };
+    // Username/email taken check (admin Add Student).
+    if (/SELECT id FROM students WHERE lower\(username\) = lower\(\$1\) OR/.test(t)) {
+      const q = String(params[0]).toLowerCase();
+      const e = String(params[1] || "").toLowerCase();
+      const s = store.students.find((x) => x.username.toLowerCase() === q || (e !== "" && x.email && x.email.toLowerCase() === e));
+      return { rows: s ? [{ id: s.id }] : [] };
+    }
+    // Admin Add Student: fee comes in as $9 (params[8]); blank/absent = NULL.
+    if (/INSERT INTO students \(name, username, email, password_hash, password_plain, role, course, status, whatsapp, notes, fee, pay_date, payment_method, screenshot_url, joined\)/.test(t)) {
+      const row = { id: uuid(), name: params[0], username: params[1], email: params[2], password_hash: params[3], password_plain: params[4], role: "student", course: params[5] || "asf", status: "Active", whatsapp: params[6], notes: params[7], fee: params[8], pay_date: params[9], payment_method: params[10], screenshot_url: params[11], joined: "2026-12-04", created_at: now() };
+      store.students.push(row);
+      return { rows: [row], rowCount: 1 };
     }
     // authRequired account check
     if (/SELECT id, status FROM students WHERE id = \$1/.test(t)) {
@@ -285,6 +296,21 @@ const fakeDb = {
     if (/SELECT COUNT\(DISTINCT student_id\) AS c FROM quiz_attempts WHERE quiz_key = \$1/.test(t)) {
       return { rows: [{ c: 0 }] };
     }
+    // login logs: one row per successful login, admin list newest-first.
+    if (/INSERT INTO login_logs \(student_id, device\) VALUES \(\$1, \$2\)/.test(t)) {
+      store.login_logs.push({ id: uuid(), student_id: params[0], device: params[1], logged_in_at: now() });
+      return { rows: [], rowCount: 1 };
+    }
+    if (/SELECT l\.id, l\.student_id, l\.logged_in_at, l\.device, s\.username, s\.name FROM login_logs l JOIN students s ON s\.id = l\.student_id ORDER BY l\.logged_in_at DESC, l\.id DESC LIMIT 100/.test(t)) {
+      const rows = store.login_logs.slice().sort((a, b) => {
+        const d = new Date(b.logged_in_at) - new Date(a.logged_in_at);
+        return d !== 0 ? d : (b.id < a.id ? -1 : b.id > a.id ? 1 : 0);
+      }).slice(0, 100).map((l) => {
+        const s = byId(store.students, l.student_id) || {};
+        return { id: l.id, student_id: l.student_id, logged_in_at: l.logged_in_at, device: l.device, username: s.username, name: s.name };
+      });
+      return { rows };
+    }
     throw new Error("fakeDb: unhandled query: " + text.slice(0, 120));
   },
 };
@@ -300,10 +326,10 @@ const BASE = "http://127.0.0.1:" + PORT;
 function tokenFor(id, username, role) {
   return jwt.sign({ id, username, role }, "test-secret-for-chat", { expiresIn: "1d" });
 }
-async function call(method, path, token, body) {
+async function call(method, path, token, body, extraHeaders) {
   const r = await fetch(BASE + path, {
     method,
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}), ...(extraHeaders || {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   let j = {};
@@ -566,6 +592,39 @@ async function call(method, path, token, body) {
     r = await call("GET", "/api/admin/subject-mocks", adminTok);
     ok("admin mock list order is open-date then subject order", r.status === 200 && r.body.length === 5 &&
       r.body.map((m) => m.title).join("|") === "English Mock Test|ASF Act Mock Test 1|ASF Act Mock Test 2|Pak Study Mock Test|GK Mock Test");
+
+    // Login logs: a successful login is recorded (short device label from
+    // the User-Agent), a failed login is not; the admin list is
+    // newest-first with username + device; students get 403.
+    const ANDROID_UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+    r = await call("POST", "/api/auth/login", null, { identifier: "nauman", password: "Test1234" }, { "User-Agent": ANDROID_UA });
+    ok("login from Android Chrome works", r.status === 200 && r.body.user.username === "nauman");
+    r = await call("POST", "/api/auth/login", null, { identifier: "nauman", password: "wrong" });
+    ok("failed login rejected (and not logged)", r.status === 401);
+    r = await call("GET", "/api/admin/login-logs", adminTok);
+    ok("admin sees login logs newest-first with username and device", r.status === 200 && Array.isArray(r.body) && r.body.length === 2 &&
+      r.body[0].username === "nauman" && r.body[0].device === "Android / Chrome Mobile" && !!r.body[0].logged_in_at &&
+      r.body[1].username === "muqaddas");
+    r = await call("GET", "/api/admin/login-logs", s1Tok);
+    ok("student cannot open login logs", r.status === 403);
+    r = await call("GET", "/api/admin/login-logs", null);
+    ok("login logs need login", r.status === 401);
+
+    // Fee is empty by default: no Rs 1,000 anywhere. Add Student with no
+    // fee stores NULL; an explicitly entered fee stores as given.
+    r = await call("POST", "/api/admin/students", adminTok, { name: "Fee Test", username: "feetest", password: "Test1234@" });
+    ok("Add Student with no fee stores fee null, not 1000", r.status === 201 && r.body.fee === null);
+    r = await call("POST", "/api/admin/students", adminTok, { name: "Fee Paid", username: "feepaid", password: "Test1234@", fee: 300 });
+    ok("Add Student with an explicit fee stores it as given", r.status === 201 && r.body.fee === 300);
+    // Self-registration is CLOSED (user decision 2026-12-04): the
+    // register endpoint must refuse with 403 and create nothing, while
+    // admin Add Student and login keep working exactly as before.
+    r = await call("POST", "/api/auth/register", null, { name: "Reg Test", username: "regtest", password: "Test1234@" });
+    ok("self-registration is closed (403, nothing created)", r.status === 403 && /Registration is closed/.test(r.body.error || ""));
+    r = await call("POST", "/api/admin/students", adminTok, { name: "After Close", username: "afterclose", password: "Test1234@" });
+    ok("admin Add Student still creates a student after register closed", r.status === 201 && r.body.username === "afterclose");
+    r = await call("POST", "/api/auth/login", null, { identifier: "muqaddas", password: "Test1234" });
+    ok("login still works after register closed", r.status === 200 && r.body.user && r.body.user.username === "muqaddas");
 
     // Pagination: latest 50 then older via cursor
     r = await call("GET", "/api/chat/messages", s1Tok);

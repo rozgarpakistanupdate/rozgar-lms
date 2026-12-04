@@ -28,7 +28,7 @@ function publicUser(row) {
     status: row.status || "Active",
     whatsapp: row.whatsapp || null,
     joined: row.joined || null,
-    fee: row.fee != null ? row.fee : 1000,
+    fee: row.fee != null ? row.fee : null,
     pay_date: row.pay_date || null,
     payment_method: row.payment_method || null,
     screenshot_url: row.screenshot_url || null,
