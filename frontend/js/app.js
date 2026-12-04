@@ -205,11 +205,15 @@
     return c ? c.name : "ASF Preparation";
   }
 
+  // Per-subject progress: the subject list from /api/subjects has no
+  // .topics array (only topic_count), so count done topics against
+  // topic_count there — otherwise the card always shows 0% while the
+  // subject detail (which loads full topics) shows the real figure.
   function subjectProgress(s) {
-    if (!s.topics) return 0;
+    var total = s.topics ? s.topics.length : (s.topic_count || 0);
     var done = 0;
-    s.topics.forEach(function (t, i) { if (progress[s.id + "-" + i]) done++; });
-    return s.topics.length ? Math.round((done / s.topics.length) * 100) : 0;
+    for (var i = 0; i < total; i++) if (progress[s.id + "-" + i]) done++;
+    return total ? Math.round((done / total) * 100) : 0;
   }
 
   function totalLectures() {
@@ -291,6 +295,7 @@
     setToken("");
     session = null;
     resetSessionCaches();
+    resetViewState();
     $("appView").classList.add("hidden");
     $("loginView").classList.remove("hidden");
     $("loginPassword").value = "";
@@ -313,7 +318,10 @@
     // A new login in this tab must never see the previous user's data:
     // attempts, results and schedule are cached per login, so clear them
     // before any view loads (they refetch lazily with the new token).
+    // Also drop the previous user's view at once — the old content stays
+    // visible behind the new dashboard until the data fetch finishes.
     resetSessionCaches();
+    resetViewState();
     $("loginView").classList.add("hidden");
     $("appView").classList.remove("hidden");
     $("userName").textContent = session.name;
@@ -338,13 +346,22 @@
 
   // Lazy loaders — fetch once, cache, refresh on demand.
   var scheduleLoaded = false, attemptsLoaded = false, resultsLoaded = false;
+  // Set when the schedule's subject-detail prefetch fails, so a failed
+  // load renders with what it has instead of retrying forever.
+  var scheduleDetailFailed = false;
   // Per-student caches. They must be cleared whenever the logged-in user
   // changes (login or logout in the same tab) — otherwise the next user
   // sees the previous user's attempts, results and schedule (e.g. quizzes
   // already marked "Attempted"). The next ensure* call refetches them.
+  // Chat restriction state is per-user too: a mute value or announcement
+  // setting left over from another user's session in this tab must never
+  // leak into the next user's composer (the admin's own composer was
+  // disabled by a muted student's stale muted_until). Subject mocks and
+  // subject details are also per-user / refetched lazily, so clear them.
   function resetSessionCaches() {
     scheduleLoaded = attemptsLoaded = resultsLoaded = false;
     scheduleData = null;
+    scheduleDetailFailed = false;
     attempts = {};
     myResults = [];
     stopChatPoll();
@@ -358,6 +375,24 @@
     chatSearching = false;
     chatOverlayMode = "";
     chatOverlayItems = [];
+    chatMutedUntil = null;
+    chatSettings = { announcement_only: false, slow_mode_seconds: 30 };
+    subjectMocksCache = null;
+    subjectCache = {};
+  }
+
+  // View state reset: a same-tab login must never show the previous user's
+  // view (e.g. a student must never see the Admin Panel left over from an
+  // admin session in this tab). Drop the current view, the back stack and
+  // the rendered content before the new user's dashboard loads.
+  function resetViewState() {
+    currentView = "dashboard";
+    navStack = [];
+    lastSubject = null;
+    lastCourse = null;
+    subjectTab = "overview";
+    var content = $("content");
+    if (content) content.innerHTML = "";
   }
   function ensureSchedule() {
     if (scheduleLoaded) return Promise.resolve(scheduleData);
@@ -448,6 +483,9 @@
   }
 
   function showView(view, arg, fromBack) {
+    // Admin-only views can never render for a non-admin — even from a
+    // stale back-stack entry left over from another user's session.
+    if (view === "admin" && (!session || session.role !== "admin")) view = "dashboard";
     // Leaving the chat stops its 5-second refresh.
     if (view !== "chat") stopChatPoll();
     // The quiz is transient: leaving it never pushes it onto the back stack,
@@ -532,12 +570,13 @@
     });
   }
 
-  // The "What you will get in this LMS" announcement lists the five
-  // subjects — render them as a numbered list (in subject order), then the
-  // rest of the text as a normal paragraph. Other announcements stay as-is.
+  // The "What you will get in this LMS" announcement lists the subjects —
+  // render them as a numbered list (in subject order), then the rest of
+  // the text as a normal paragraph. Other announcements stay as-is.
+  // The text says "All 6 subjects" now; older rows still say "All 5".
   function announcementBody(a) {
     var text = a.text || "";
-    var m = text.match(/^All 5 subjects\s*[—-]\s*(.+?)\s*[—-]\s*(.+)$/);
+    var m = text.match(/^All [56] subjects\s*[—-]\s*(.+?)\s*[—-]\s*(.+)$/);
     if (!m) return "<p>" + esc(text) + "</p>";
     var names = m[1].split(/,\s*|\s+and\s+/).map(function (x) { return x.trim(); }).filter(Boolean);
     var byName = {};
@@ -659,6 +698,9 @@
     bindBackBar();
     Promise.all([loadSubjectDetail(id), ensureAttempts()]).then(function (res) {
       var s = res[0];
+      // The admin previews any single handout at any time — students stay
+      // locked until the topic's date (same rule as the lectures).
+      var isAdmin = session && session.role === "admin";
       currentSubject = id;
       $("pageTitle").textContent = s.name;
       var p = subjectProgress(s);
@@ -688,7 +730,7 @@
       // until the lectures are uploaded; otherwise the sequential topic lock applies.
       var hasVideo = subjectHasVideo(s);
       html += '<div id="tab-handouts" class="' + (subjectTab === "handouts" ? "" : "hidden") + '">' + (hasVideo ? "" : '<div class="card" style="padding:0.9rem 1.1rem; margin-bottom:0.9rem; background:var(--amber-soft); border-color:var(--amber);"><b>&#128274; Handouts locked</b><p style="margin:0.3rem 0 0; color:var(--ink-2); font-size:0.92rem;">' + HANDOUT_LOCK_MSG + ' — is subject ki videos upload hote hi handouts khul jayenge.</p></div>') + '<div class="card">' + s.topics.map(function (t, i) {
-        var unlocked = hasVideo && isTopicOpen(s, i);
+        var unlocked = hasVideo && (isAdmin || isTopicOpen(s, i));
         return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Handout ' + (i + 1) + " — " + esc(t.title) + "</b><span>" + s.name + (t.mcq_count > 0 ? " · " + t.mcq_count + " questions — question, answer & detail" : " · Topic notes · " + t.notes.length + " key points") + (t.topic_date ? " · " + dispDate(t.topic_date) : "") + (unlocked ? "" : " · &#128274; " + (!hasVideo ? HANDOUT_LOCK_MSG : topicLockText(s, i))) + '</span></div>' + (unlocked ? '<button class="btn small ghost" data-handout="' + i + '">View handout</button>' : '<button class="btn small" disabled>Locked</button>') + "</div>";
       }).join("") + completeHandoutRow(s) + '</div><p style="color:var(--muted); font-size:0.88rem;">Handouts open as a proper PDF-style document with the Rozgar Pakistan Update logo — view it here or download the PDF. Handouts follow the lectures: as new lectures are added, their handouts appear here in the same order. The Complete Handout at the end has all ' + s.topics.length + ' lectures of ' + s.name + ' in one document.</p></div>';
 
@@ -837,6 +879,9 @@
     var player = document.querySelector("#videoModal .player");
     var watchLink = $("modalWatchLink");
     var note = $("modalLectureText");
+    // No download for YouTube / not-yet-added lectures.
+    var dlLink0 = $("modalDownloadLink");
+    if (dlLink0) { dlLink0.href = "#"; dlLink0.classList.add("hidden"); }
     if (youtubeId) {
       player.innerHTML = '<iframe src="https://www.youtube-nocookie.com/embed/' + youtubeId + '?autoplay=1&rel=0" title="' + esc(title) + '" allow="accelerometer; autoplay; encrypted-media; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe>';
       note.textContent = "Playing inside the LMS. You can also open it on YouTube.";
@@ -865,6 +910,15 @@
     var player = document.querySelector("#videoModal .player");
     var watchLink = $("modalWatchLink");
     var note = $("modalLectureText");
+    var dlLink = $("modalDownloadLink");
+    // Lecture download: the stored Drive link is a /file/d/<id>/preview
+    // URL — the uc?export=download form forces a real file download
+    // (also on phones, via a plain anchor). No Drive link: fall back to
+    // opening the Wistia link. No link at all: no button.
+    function driveDownloadUrl(driveLink) {
+      var m = String(driveLink || "").match(/\/file\/d\/([^\/]+)/);
+      return m ? "https://drive.google.com/uc?export=download&id=" + m[1] : null;
+    }
     if (videoWatchdog) { clearTimeout(videoWatchdog); videoWatchdog = null; }
     function playWistia(reason) {
       if (!lec.wistia_link) return false;
@@ -902,6 +956,14 @@
     if (lec.drive_link) playDrive();
     else if (lec.wistia_link) playWistia("manual");
     else openVideo(title, null);
+    // The button lives in openVideoDual, which only runs for unlocked
+    // lecture rows — so it follows exactly the same lock rules as the
+    // player (admin bypasses locks, same as playback).
+    if (dlLink) {
+      var dlUrl = driveDownloadUrl(lec.drive_link) || lec.wistia_link || null;
+      if (dlUrl) { dlLink.href = dlUrl; dlLink.classList.remove("hidden"); }
+      else { dlLink.href = "#"; dlLink.classList.add("hidden"); }
+    }
     $("videoModal").classList.remove("hidden");
     document.body.classList.add("modal-open");
   }
@@ -910,6 +972,8 @@
     if (videoWatchdog) { clearTimeout(videoWatchdog); videoWatchdog = null; }
     var wl = $("modalWatchLink");
     if (wl) wl.onclick = null;
+    var dl = $("modalDownloadLink");
+    if (dl) { dl.href = "#"; dl.classList.add("hidden"); }
     var player = document.querySelector("#videoModal .player");
     if (player) player.innerHTML = "";
     $("videoModal").classList.add("hidden");
@@ -948,6 +1012,30 @@
     if (isNaN(d)) return null;
     return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   }
+  // Month/day of a schedule day string ("Mon 7 Dec" / "7 Dec" -> "12-07").
+  // Schedule days carry no year, and new Date() would guess the current
+  // year — wrong for January days of a week that spans New Year
+  // (e.g. "Fri 1 Jan" of the Pak Study week is 2027, not 2026).
+  var MONTHS_SHORT = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
+  function dayMD(dayStr) {
+    var m = String(dayStr || "").match(/(\d{1,2})\s+([A-Za-z]+)/);
+    if (!m) return null;
+    var mon = MONTHS_SHORT[m[2].slice(0, 3)];
+    if (!mon) return null;
+    return String(mon).padStart(2, "0") + "-" + String(+m[1]).padStart(2, "0");
+  }
+  // A topic's open date as MM-DD ("2026-12-07..." -> "12-07").
+  function topicMD(s, i) {
+    var d = topicDateISO(s, i);
+    return d ? d.slice(5) : null;
+  }
+  // Is MM-DD inside the [fromMD, toMD] range? Ranges that cross New Year
+  // (12-28 .. 01-04) match either side of the year boundary.
+  function mdInRange(md, fromMD, toMD) {
+    if (!md || !fromMD || !toMD) return false;
+    if (fromMD <= toMD) return md >= fromMD && md <= toMD;
+    return md >= fromMD || md <= toMD;
+  }
   function asfLectureRows(s) {
     var html = '<p style="color:var(--muted); margin:0 0 1rem; max-width:72ch;">One lecture every day, 14 – 24 December 2026. Click any lecture to watch the video right here inside the LMS. Every lecture also has its own handout and quiz: use the Handout and Lecture Quiz buttons under the lecture, or open the Handouts and Quizzes tabs above. Topics open one by one — complete a topic to unlock the next one.</p>';
     s.topics.forEach(function (t, i) {
@@ -974,8 +1062,7 @@
     // The day plan covers all three subjects — show only the ASF Act
     // range (14 – 27 December 2026) on this card.
     var rows = (scheduleData.asf_plan || []).filter(function (r) {
-      var iso = planDayISO(r.day);
-      return iso && iso >= "2026-12-14" && iso <= "2026-12-27";
+      return mdInRange(dayMD(r.day), "12-14", "12-27");
     }).map(function (r) {
       return "<tr><td>" + esc(r.day) + "</td><td><b>" + esc(r.title) + '</b></td><td style="text-align:right;"><span class="chip gold">' + esc(r.detail) + "</span></td></tr>";
     }).join("");
@@ -1030,10 +1117,26 @@
   // Per-subject mock tests visible to this student (cached; refresh after a
   // mock is submitted so the attempts count is current).
   var subjectMocksCache = null;
+  // Deterministic mock order (same rule as the API): open date first, then
+  // subject order, then title — so the list never shuffles after an admin
+  // date change.
+  function sortSubjectMocks(list) {
+    var order = {};
+    SUBJECT_ORDER.forEach(function (id, i) { order[id] = i; });
+    return (list || []).slice().sort(function (a, b) {
+      var da = a.open_date ? String(a.open_date).split("T")[0] : "";
+      var db = b.open_date ? String(b.open_date).split("T")[0] : "";
+      if (da !== db) return !da ? 1 : (!db ? -1 : (da < db ? -1 : 1));
+      var oa = order[a.subject_id] == null ? 99 : order[a.subject_id];
+      var ob = order[b.subject_id] == null ? 99 : order[b.subject_id];
+      if (oa !== ob) return oa - ob;
+      return String(a.title || "").localeCompare(String(b.title || ""));
+    });
+  }
   function ensureSubjectMocks(refresh) {
     if (subjectMocksCache && !refresh) return Promise.resolve(subjectMocksCache);
     return apiOrNull("/api/subject-mocks").then(function (list) {
-      subjectMocksCache = list || [];
+      subjectMocksCache = sortSubjectMocks(list);
       return subjectMocksCache;
     });
   }
@@ -1091,6 +1194,24 @@
       ensureSchedule().then(function () { if (currentView === "schedule") renderSchedule(); });
       return;
     }
+    // Week rows match days to topics, so the subject details must be
+    // loaded BEFORE the cards render — otherwise every day falls back to
+    // a "Revision day" row (showing the plan's lecture title) and the
+    // subtitle counts "0 lectures this week + 6 revision days".
+    var missingDetail = (scheduleData.weeks || []).filter(function (w) { return !subjectCache[w.subject_id]; });
+    if (missingDetail.length && !scheduleDetailFailed) {
+      $("content").innerHTML = backBarHTML() + '<div class="card" style="padding:1.2rem;">' + skeletonHTML(4) + "</div>";
+      bindBackBar();
+      Promise.all(missingDetail.map(function (w) { return loadSubjectDetail(w.subject_id); })).then(function () {
+        if (currentView === "schedule") renderSchedule();
+      }).catch(function () {
+        // If the details fail to load, render with what we have instead
+        // of spinning on the skeleton forever.
+        scheduleDetailFailed = true;
+        if (currentView === "schedule") renderSchedule();
+      });
+      return;
+    }
     var html = backBarHTML() + '<div class="card" style="display:flex; align-items:center; gap:1.1rem; flex-wrap:wrap; padding:1.15rem 1.3rem; margin-bottom:1.1rem; background:linear-gradient(120deg, var(--green-50), var(--surface) 60%);">' +
       '<img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="64" height="64" style="border-radius:50%;" />' +
       '<div style="flex:1; min-width:230px;"><h3 style="margin:0 0 0.2rem; font-size:1.3rem;">Lecture Schedule</h3><p style="margin:0; color:var(--muted); max-width:66ch;">English is completed first, from 7 to 13 December 2026, then ASF Act from 14 to 27 December, then Pak Study from 28 December to 4 January 2027: one lecture every day, and a mock test of the subject at the end of each part.</p></div>' +
@@ -1100,8 +1221,7 @@
     // split by date range.
     function planCard(chip, title, sub, from, to) {
       var rows = (scheduleData.asf_plan || []).filter(function (r) {
-        var iso = planDayISO(r.day);
-        return iso && iso >= from && iso <= to;
+        return mdInRange(dayMD(r.day), from.slice(5), to.slice(5));
       }).map(function (r) {
         return "<tr><td>" + esc(r.day) + "</td><td><b>" + esc(r.title) + '</b></td><td style="text-align:right;"><span class="chip gold">' + esc(r.detail) + "</span></td></tr>";
       }).join("");
@@ -1122,30 +1242,30 @@
       // preparation) show the day-plan row instead. This is what makes
       // Week 3 show Lectures 7–9 + the video + revision days, not
       // Lectures 1–6 again.
-      function topicForIso(iso) {
+      function topicForMD(md) {
         for (var i = 0; i < topics.length; i++) {
-          if (topicDateISO({ topics: topics }, i) === iso) return { t: topics[i], ti: i };
+          if (topicMD({ topics: topics }, i) === md) return { t: topics[i], ti: i };
         }
         return null;
       }
-      function planForIso(iso) {
+      function planForMD(md) {
         var plan = scheduleData.asf_plan || [];
         for (var i = 0; i < plan.length; i++) {
-          if (planDayISO(plan[i].day) === iso) return plan[i];
+          if (dayMD(plan[i].day) === md) return plan[i];
         }
         return null;
       }
       var lecN = 0, prepN = 0;
       var rows = days.map(function (day) {
-        var iso = planDayISO(day[0] + " " + day[1]);
-        var m = iso ? topicForIso(iso) : null;
+        var md = dayMD(day[0] + " " + day[1]);
+        var m = md ? topicForMD(md) : null;
         if (m) {
           lecN++;
           var done = !!progress[s.id + "-" + m.ti];
           return "<tr><td>" + esc(day[0] + " " + day[1]) + "</td><td><b>Lecture " + (m.ti + 1) + ": " + esc(m.t.title) + "</b> — " + m.t.lectures.map(function (l) { return esc(l.title); }).join(" · ") + '</td><td style="text-align:right;">' + (done ? '<span class="chip">Complete ✓</span>' : '<span class="chip gold">Scheduled</span>') + "</td></tr>";
         }
         prepN++;
-        var pr = iso ? planForIso(iso) : null;
+        var pr = md ? planForMD(md) : null;
         return "<tr><td>" + esc(day[0] + " " + day[1]) + "</td><td><b>" + esc(pr ? pr.title : "Revision day") + "</b>" + (pr && pr.detail ? " — " + esc(pr.detail) : "") + '</td><td style="text-align:right;"><span class="chip gold">Revision</span></td></tr>';
       }).join("");
       var sub = lecN + " lecture" + (lecN === 1 ? "" : "s") + " this week" + (prepN ? " + " + prepN + " revision day" + (prepN === 1 ? "" : "s") : "") + " + Sunday mock test";
@@ -1226,8 +1346,11 @@
         // in under their own topic when they arrive. A subject with no
         // uploaded lecture video keeps its handouts locked.
         var hasVideo = subjectHasVideo(s);
+        var isAdmin = session && session.role === "admin";
         var rows = s.topics.map(function (t, i) {
-          var unlocked = hasVideo && isTopicOpen(s, i);
+          // The admin previews any single handout at any time; students
+          // stay locked until the topic opens.
+          var unlocked = hasVideo && (isAdmin || isTopicOpen(s, i));
           return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Handout ' + (i + 1) + " — " + esc(t.title) + "</b><span>" + s.name + " · Topic " + (i + 1) + " of " + s.topics.length + (t.mcq_count > 0 ? " · " + t.mcq_count + " questions — question, answer & detail" : " · Topic notes · " + t.notes.length + " key points") + (t.topic_date ? " · " + dispDate(t.topic_date) : "") + (unlocked ? "" : " · &#128274; " + (!hasVideo ? HANDOUT_LOCK_MSG : topicLockText(s, i))) + '</span></div>' + (unlocked ? '<button class="btn small ghost" data-handout="' + i + '">View handout</button>' : '<button class="btn small" disabled>Locked</button>') + "</div>";
         });
         listBox.innerHTML = (hasVideo ? "" : '<div class="card" style="padding:0.9rem 1.1rem; margin-bottom:0.9rem; background:var(--amber-soft); border-color:var(--amber);"><b>&#128274; Handouts locked</b><p style="margin:0.3rem 0 0; color:var(--ink-2); font-size:0.92rem;">' + HANDOUT_LOCK_MSG + ' — is subject ki videos upload hote hi handouts khul jayenge.</p></div>') + '<div class="card">' + rows.join("") + "</div>";
@@ -2335,7 +2458,7 @@
           var id = b.getAttribute("data-del-student");
           openConfirm("Delete student <b>" + esc(b.getAttribute("data-name")) + "</b>? Their results will also be deleted.", "Yes, Delete", function () {
             api("/api/admin/students/" + id, { method: "DELETE" }).then(function () { toast("Student deleted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
-          });
+          }, "Delete karein?", "No, cancel");
         });
       });
       $("exportStudentsCsv").addEventListener("click", function () {
@@ -2416,7 +2539,7 @@
         b.addEventListener("click", function () {
           openConfirm("Delete this chat message?", "Yes, Delete", function () {
             api("/api/chat/messages/" + b.getAttribute("data-chat-del"), { method: "DELETE" }).then(function () { toast("Chat message deleted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
-          });
+          }, "Delete karein?", "No, cancel");
         });
       });
       $("adminMockResetForm").addEventListener("submit", function (e) {
@@ -2440,7 +2563,7 @@
         b.addEventListener("click", function () {
           openConfirm("Delete subject mock test <b>" + esc(b.getAttribute("data-title")) + "</b>? Attempts and results for it will also be deleted.", "Yes, Delete", function () {
             api("/api/admin/subject-mocks/" + b.getAttribute("data-del-submock"), { method: "DELETE" }).then(function () { toast("Subject mock test deleted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
-          });
+          }, "Delete karein?", "No, cancel");
         });
       });
       // Per-mock open date: changing the date closes or reopens the mock
@@ -2488,7 +2611,7 @@
         b.addEventListener("click", function () {
           openConfirm("Delete quiz <b>" + esc(b.getAttribute("data-title")) + "</b>? Attempts and results for it will also be deleted.", "Yes, Delete", function () {
             api("/api/admin/quizzes/" + b.getAttribute("data-del-quiz"), { method: "DELETE" }).then(function () { toast("Quiz deleted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
-          });
+          }, "Delete karein?", "No, cancel");
         });
       });
       $("adminAssignForm").addEventListener("submit", function (e) {
@@ -2512,7 +2635,7 @@
         b.addEventListener("click", function () {
           openConfirm("Delete assignment <b>" + esc(b.getAttribute("data-title")) + "</b>?", "Yes, Delete", function () {
             api("/api/admin/assignments/" + b.getAttribute("data-del-assignment"), { method: "DELETE" }).then(function () { toast("Assignment deleted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
-          });
+          }, "Delete karein?", "No, cancel");
         });
       });
       $("adminHandoutForm").addEventListener("submit", function (e) {
@@ -2536,7 +2659,7 @@
         b.addEventListener("click", function () {
           openConfirm("Delete handout <b>" + esc(b.getAttribute("data-title")) + "</b>?", "Yes, Delete", function () {
             api("/api/admin/handouts/" + b.getAttribute("data-del-handout"), { method: "DELETE" }).then(function () { toast("Handout deleted."); renderAdmin(); }).catch(function (err) { toast(err.message); });
-          });
+          }, "Delete karein?", "No, cancel");
         });
       });
     });
@@ -2874,7 +2997,10 @@
     var input = $("chatInput"), send = $("chatSendBtn"), mic = $("chatVoiceBtn"), notice = $("chatNotice");
     if (!input || !send) return;
     var isAdmin = session && session.role === "admin";
-    var muted = chatMutedUntil && new Date(chatMutedUntil).getTime() > Date.now();
+    // The admin always bypasses chat restrictions — and a stale mute value
+    // left over from another user's session in this tab must never lock
+    // the admin's composer either.
+    var muted = !isAdmin && chatMutedUntil && new Date(chatMutedUntil).getTime() > Date.now();
     var announce = chatSettings.announcement_only && !isAdmin;
     input.disabled = !!(muted || announce);
     send.disabled = !!(muted || announce);
@@ -3149,7 +3275,7 @@
         renderChatList();
         toast("Message deleted.");
       }).catch(function (err) { toast(err.message); });
-    });
+    }, "Delete karein?", "No, cancel");
   }
   function deleteChatMessageForMe(id) {
     api("/api/chat/messages/" + id + "/hide", { method: "POST" }).then(function () {
@@ -3399,9 +3525,14 @@
 
   /* ---------------- confirm modal ---------------- */
   var confirmCb = null;
-  function openConfirm(text, okLabel, cb) {
+  // The dialog title defaults to the quiz heading. Delete confirmations
+  // pass their own title ("Delete karein?") so a student/message delete
+  // never asks "Finish this test?".
+  function openConfirm(text, okLabel, cb, title, noLabel) {
+    $("confirmTitle").textContent = title || "Finish this test?";
     $("confirmText").innerHTML = text;
     $("confirmYes").textContent = okLabel || "Yes";
+    $("confirmNo").textContent = noLabel || "No, go back to the test";
     confirmCb = cb;
     $("confirmModal").classList.remove("hidden");
     document.body.classList.add("modal-open");
