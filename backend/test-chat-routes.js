@@ -281,6 +281,10 @@ const fakeDb = {
     if (/SELECT attempt_count FROM quiz_attempts WHERE student_id = \$1 AND quiz_key = \$2 LIMIT 1/.test(t)) {
       return { rows: [] };
     }
+    // admin mock list: attempts-per-mock count (all 0 in this fixture).
+    if (/SELECT COUNT\(DISTINCT student_id\) AS c FROM quiz_attempts WHERE quiz_key = \$1/.test(t)) {
+      return { rows: [{ c: 0 }] };
+    }
     throw new Error("fakeDb: unhandled query: " + text.slice(0, 120));
   },
 };
@@ -554,6 +558,13 @@ async function call(method, path, token, body) {
     // undated last — stable even though all five share one created_at.
     r = await call("GET", "/api/subject-mocks", s1Tok);
     ok("mock list order is open-date then subject order", r.status === 200 && r.body.length === 5 &&
+      r.body.map((m) => m.title).join("|") === "English Mock Test|ASF Act Mock Test 1|ASF Act Mock Test 2|Pak Study Mock Test|GK Mock Test");
+
+    // Admin Panel 'Subject Mock Tests' list: same date order as the
+    // student list (it renders from /api/admin/subject-mocks, which used
+    // to order by created_at DESC — unstable for same-second rows).
+    r = await call("GET", "/api/admin/subject-mocks", adminTok);
+    ok("admin mock list order is open-date then subject order", r.status === 200 && r.body.length === 5 &&
       r.body.map((m) => m.title).join("|") === "English Mock Test|ASF Act Mock Test 1|ASF Act Mock Test 2|Pak Study Mock Test|GK Mock Test");
 
     // Pagination: latest 50 then older via cursor

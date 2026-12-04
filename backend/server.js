@@ -726,7 +726,16 @@ app.get("/api/subject-mocks/:id/questions", authRequired, async (req, res) => {
 });
 
 app.get("/api/admin/subject-mocks", authRequired, adminRequired, async (req, res) => {
-  const { rows } = await db.query("SELECT * FROM subject_mocks ORDER BY created_at DESC");
+  // Same deterministic date order as the student-facing /api/subject-mocks
+  // list (open date, then subject order, then creation order) — the old
+  // ORDER BY created_at DESC was not stable because all four mocks were
+  // created by one migration in the same second.
+  const { rows } = await db.query(
+    `SELECT * FROM subject_mocks ORDER BY open_date ASC NULLS LAST,
+       CASE subject_id WHEN 'english' THEN 0 WHEN 'asf' THEN 1 WHEN 'pakstudy' THEN 2
+         WHEN 'gk' THEN 3 WHEN 'maths' THEN 4 WHEN 'islamiat' THEN 5 ELSE 6 END,
+       created_at ASC`
+  );
   for (const m of rows) {
     const c = await db.query(
       "SELECT COUNT(DISTINCT student_id) AS c FROM quiz_attempts WHERE quiz_key = $1",
