@@ -222,7 +222,7 @@
     }, 0);
   }
 
-  /* ---------------- login / register ---------------- */
+  /* ---------------- login ---------------- */
   function showError(el, msg) {
     if (!el) return;
     if (msg) { el.textContent = msg; el.classList.remove("hidden"); }
@@ -237,18 +237,6 @@
     });
   }
   bindEye("loginEye", "loginPassword");
-  bindEye("regEye", "regPassword");
-
-  $("showRegister").addEventListener("click", function (e) {
-    e.preventDefault();
-    $("loginWrap").classList.add("hidden");
-    $("registerWrap").classList.remove("hidden");
-  });
-  $("showLogin").addEventListener("click", function (e) {
-    e.preventDefault();
-    $("registerWrap").classList.add("hidden");
-    $("loginWrap").classList.remove("hidden");
-  });
 
   $("loginForm").addEventListener("submit", function (e) {
     e.preventDefault();
@@ -264,31 +252,6 @@
         enterApp();
       })
       .catch(function (err) { showError($("loginError"), err.message); });
-  });
-
-  $("registerForm").addEventListener("submit", function (e) {
-    e.preventDefault();
-    var name = $("regName").value.trim();
-    var username = $("regUsername").value.trim();
-    var email = $("regEmail").value.trim();
-    var whatsapp = $("regWhats").value.trim();
-    var pw = $("regPassword").value;
-    var pw2 = $("regPassword2").value;
-    if (!name || !username || !pw) { showError($("registerError"), "Name, username and password are required."); return; }
-    if (/\s/.test(username)) { showError($("registerError"), "Username cannot contain spaces — choose another username."); return; }
-    var pwErr = passwordError(pw);
-    if (pwErr) { showError($("registerError"), pwErr); return; }
-    if (pw !== pw2) { showError($("registerError"), "Passwords do not match."); return; }
-    if (!API) { showError($("registerError"), "Backend is not set up yet — set the API URL in js/config.js (see README)."); return; }
-    showError($("registerError"), null);
-    api("/api/auth/register", { method: "POST", body: { name: name, username: username, email: email, whatsapp: whatsapp, course: "asf", password: pw } })
-      .then(function (j) {
-        setToken(j.token);
-        session = j.user;
-        toast("Account created — welcome, " + session.name + "!");
-        enterApp();
-      })
-      .catch(function (err) { showError($("registerError"), err.message); });
   });
 
   $("logoutBtn").addEventListener("click", function () {
@@ -2217,24 +2180,24 @@
   function renderFee() {
     var html = backBarHTML() +
       '<div class="card fee-hero-light"><div style="display:flex; align-items:center; gap:0.8rem; margin-bottom:0.6rem;"><img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="52" height="52" style="border-radius:50%;" /><div><h3 style="margin:0;">Account Book — Fee &amp; Admission</h3><span style="color:var(--muted); font-size:0.9rem;">Your admission record and fee details</span></div></div>' +
-      '<div class="fee-amount-light">Rs 1,000</div><span style="color:var(--muted);">One-time fee for ASF Preparation</span></div>' +
+      '<div class="fee-amount-light">' + (session.fee != null ? "Rs " + session.fee : "—") + '</div><span style="color:var(--muted);">One-time fee for ASF Preparation</span></div>' +
       '<div class="help-card"><h4>Your Fee Record</h4><table class="pattern-table">' +
       "<tr><td>Student</td><td><b>" + esc(session.name) + "</b></td></tr>" +
       "<tr><td>Username</td><td>" + esc(session.username) + "</td></tr>" +
       "<tr><td>Course</td><td>" + esc(courseName(session.course)) + "</td></tr>" +
-      "<tr><td>Fee</td><td><b>Rs 1,000</b></td></tr>" +
+      "<tr><td>Fee</td><td><b>" + (session.fee != null ? "Rs " + session.fee : "—") + "</b></td></tr>" +
       "<tr><td>Payment Status</td><td><b style='color:var(--green-text);'>" + esc(session.fee_status || "Paid") + "</b></td></tr>" +
       "<tr><td>Payment Method</td><td>" + esc(session.payment_method || "—") + "</td></tr>" +
       "</table></div>" +
       '<div class="help-card"><h4>How admission works</h4><ol class="steps-num">' +
       "<li>Join the WhatsApp channel of Rozgar Pakistan Update.</li>" +
-      "<li>Pay the fee of Rs 1,000 by JazzCash / Easypaisa.</li>" +
+      (session.fee != null ? "<li>Pay the fee of Rs " + session.fee + " by JazzCash / Easypaisa.</li>" : "") +
       "<li>Share the payment screenshot with the admin on WhatsApp.</li>" +
       "<li>The admin will create your account and send you your email and password.</li>" +
       "<li>Login with your email and password and start learning.</li>" +
       "</ol></div>" +
       '<div class="help-card"><h4>Fee Policy</h4><ul class="steps-num">' +
-      "<li>Rs 1,000 is the one-time fee for the complete ASF preparation.</li>" +
+      (session.fee != null ? "<li>Rs " + session.fee + " is the one-time fee for the complete ASF preparation.</li>" : "") +
       "<li>Lectures, handouts, practice quizzes and mock tests are all included.</li>" +
       "<li>If you have a problem, contact the admin on WhatsApp.</li>" +
       "</ul></div>" +
@@ -2322,7 +2285,7 @@
     var content = $("content");
     content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading admin panel…</p></div>';
     bindBackBar();
-    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings"), apiOrNull("/api/admin/subject-mocks"), apiOrNull("/api/admin/quizzes"), apiOrNull("/api/assignments"), apiOrNull("/api/handouts"), apiOrNull("/api/admin/chat/settings"), apiOrNull("/api/admin/chat/messages?limit=30")]).then(function (res) {
+    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings"), apiOrNull("/api/admin/subject-mocks"), apiOrNull("/api/admin/quizzes"), apiOrNull("/api/assignments"), apiOrNull("/api/handouts"), apiOrNull("/api/admin/chat/settings"), apiOrNull("/api/admin/chat/messages?limit=30"), apiOrNull("/api/admin/login-logs")]).then(function (res) {
       var students = res[0] || [];
       var results = res[1] || [];
       var mockSettings = res[2] || {};
@@ -2332,6 +2295,7 @@
       var handouts = res[6] || [];
       var chatAdmin = res[7] || {};
       var chatRecent = res[8] || [];
+      var loginLogs = res[9] || [];
       var chatSettingsAdmin = chatAdmin.settings || { announcement_only: false, slow_mode_seconds: 30 };
       var chatMutes = chatAdmin.mutes || [];
       var maxAtt = mockSettings.mock_max_attempts || 1;
@@ -2351,6 +2315,11 @@
         '<div class="card stat"><span>Subject mocks</span><b>' + subjectMocks.length + '</b></div>' +
         '<div class="card stat"><span>Mock tests taken</span><b>' + results.filter(function (r) { return r.kind === "mock"; }).length + '</b></div></div>' +
         '<p class="note" style="margin:0.8rem 0 0;">Every list in this panel can be downloaded as CSV — use the Download CSV button on each list.</p></div>' +
+        '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.4rem;">Recent Logins</h4>' +
+        '<p class="note" style="margin:0 0 0.8rem;">Who logged in, when, and from which device — latest 100 logins, newest first. Only you (admin) can see this.</p>' +
+        (loginLogs.length ? '<div>' + loginLogs.map(function (lg) {
+          return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(lg.name || lg.username || "") + ' <span style="color:var(--muted); font-weight:400;">(' + esc(lg.username || "") + ')</span></b><span>' + fmtChatTime(lg.logged_in_at) + " · " + esc(lg.device || "Unknown device") + "</span></div></div>";
+        }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0;">Abhi tak koi login record nahi hai.</p>') + "</div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.4rem;">Full Mock Test — Opening Date &amp; Attempts</h4>' +
         '<p class="note" style="margin:0 0 0.8rem;">The Full Mock Test stays closed for students until the opening date you set here. Leave the date empty to keep it closed. Students see "Mock test [date] ko open hoga". Each student may take it up to the max attempts you set (default 1).</p>' +
         '<form id="adminMockForm" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;"><input class="input" id="mockOpenDate" type="date" style="max-width:220px;" value="' + esc(mockSettings.mock_open_date || "") + '" /><label style="font-weight:700; font-size:0.9rem;">Max attempts <select class="input" id="mockMaxAtt" style="max-width:90px; display:inline-block; margin-left:0.3rem;"><option value="1"' + (maxAtt === 1 ? " selected" : "") + '>1</option><option value="2"' + (maxAtt === 2 ? " selected" : "") + '>2</option><option value="3"' + (maxAtt === 3 ? " selected" : "") + '>3</option></select></label><button class="btn gold" type="submit">Save</button><button class="btn ghost" type="button" id="mockClearDate">Clear — Keep Closed</button><span style="color:var(--muted); font-size:0.9rem;">' + (mockSettings.mock_open_date ? "Currently opens on " + fmtDate(mockSettings.mock_open_date) + "." : "Currently closed — no opening date set.") + "</span></form>" +
@@ -2385,7 +2354,7 @@
         '<p class="note">New accounts are created Active. The student can log in from any device with the username/email and password you set — the account lives in the database, not on one phone.</p></div>' +
         '<div class="card" style="margin-bottom:1rem;"><div class="row-head"><h4>Students</h4><button class="btn small gold" id="exportStudentsCsv">Download CSV</button></div><div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Username / Email</th><th style="text-align:left;">Password</th><th style="text-align:left;">Course</th><th style="text-align:left;">Notes</th><th style="text-align:left;">Fee</th><th style="text-align:left;">Screenshot</th><th>Status</th><th style="text-align:right;">Actions</th></tr>' +
         students.map(function (s) {
-          return "<tr><td><b>" + esc(s.name) + "</b>" + (s.whatsapp ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.whatsapp) + "</span>" : "") + "</td><td>" + esc(s.username) + "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.email || "—") + "</span></td><td data-pw-cell=\"" + s.id + "\">" + (s.password_plain ? '<span data-pw-text="' + s.id + '">••••••</span> <button class="btn small ghost" type="button" data-pw-eye="' + s.id + '" data-pw="' + esc(s.password_plain) + '" aria-label="Show password">👁</button>' : "—") + "</td><td>" + esc(s.course || "asf") + "</td><td>" + esc(s.notes || "—") + "</td><td>" + (s.fee != null ? "Rs " + s.fee : "Rs 1,000") + (s.payment_method ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.payment_method) + "</span>" : "") + "</td><td>" + (s.screenshot_url ? '<a href="' + esc(s.screenshot_url) + '" target="_blank" rel="noopener"><img src="' + esc(s.screenshot_url) + '" alt="Payment screenshot" style="width:44px; height:44px; object-fit:cover; border-radius:6px; border:1px solid var(--line); vertical-align:middle;" /></a>' : "—") + '</td><td><label class="switch"><input type="checkbox" data-student-switch="' + s.id + '"' + (s.status === "Active" ? " checked" : "") + (s.role === "admin" ? " disabled" : "") + ' /><i></i></label><br><span class="chip' + (s.status === "Active" ? " gold" : "") + '">' + esc(s.status) + '</span></td><td style="text-align:right;"><button class="btn small ghost" data-pw-change="' + s.id + '" data-name="' + esc(s.name) + '">Change password</button>' + (s.role === "admin" ? ' <span style="color:var(--muted); font-size:0.85rem;">Admin</span>' : ' <button class="btn small ghost" data-del-student="' + s.id + '" data-name="' + esc(s.name) + '">Delete</button>') + "</td></tr>";
+          return "<tr><td><b>" + esc(s.name) + "</b>" + (s.whatsapp ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.whatsapp) + "</span>" : "") + "</td><td>" + esc(s.username) + "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.email || "—") + "</span></td><td data-pw-cell=\"" + s.id + "\">" + (s.password_plain ? '<span data-pw-text="' + s.id + '">••••••</span> <button class="btn small ghost" type="button" data-pw-eye="' + s.id + '" data-pw="' + esc(s.password_plain) + '" aria-label="Show password">👁</button>' : "—") + "</td><td>" + esc(s.course || "asf") + "</td><td>" + esc(s.notes || "—") + "</td><td>" + (s.fee != null ? "Rs " + s.fee : "—") + (s.payment_method ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.payment_method) + "</span>" : "") + "</td><td>" + (s.screenshot_url ? '<a href="' + esc(s.screenshot_url) + '" target="_blank" rel="noopener"><img src="' + esc(s.screenshot_url) + '" alt="Payment screenshot" style="width:44px; height:44px; object-fit:cover; border-radius:6px; border:1px solid var(--line); vertical-align:middle;" /></a>' : "—") + '</td><td><label class="switch"><input type="checkbox" data-student-switch="' + s.id + '"' + (s.status === "Active" ? " checked" : "") + (s.role === "admin" ? " disabled" : "") + ' /><i></i></label><br><span class="chip' + (s.status === "Active" ? " gold" : "") + '">' + esc(s.status) + '</span></td><td style="text-align:right;"><button class="btn small ghost" data-pw-change="' + s.id + '" data-name="' + esc(s.name) + '">Change password</button>' + (s.role === "admin" ? ' <span style="color:var(--muted); font-size:0.85rem;">Admin</span>' : ' <button class="btn small ghost" data-del-student="' + s.id + '" data-name="' + esc(s.name) + '">Delete</button>') + "</td></tr>";
         }).join("") + "</table></div></div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Assignment</h4>' +
         '<form id="adminAssignForm" class="form-grid"><input class="input" id="asgTitle" placeholder="Assignment title *" required /><select class="input" id="asgSubject"><option value="">General</option>' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><label class="note">Start date<br /><input class="input" id="asgStart" type="date" style="margin-top:0.3rem;" /></label><label class="note">Due date<br /><input class="input" id="asgDue" type="date" style="margin-top:0.3rem;" /></label><input class="input" id="asgFile" placeholder="File link (Drive link, optional)" /><input class="input" id="asgDetail" placeholder="Details (optional)" /><label class="note" style="grid-column:1/-1;">Upload a file from this device (PDF/image, under 3 MB) — or paste a link above; either one is fine<br /><input class="input" id="asgUpload" type="file" accept=".pdf,image/*" style="margin-top:0.3rem;" /></label><button class="btn gold" type="submit">Add Assignment</button></form>' +
