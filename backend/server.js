@@ -639,7 +639,17 @@ function mockIsOpen(mock) {
 }
 
 app.get("/api/subject-mocks", authRequired, async (req, res) => {
-  const { rows } = await db.query("SELECT * FROM subject_mocks ORDER BY created_at DESC");
+  // Deterministic order: open date first, then subject order, then
+  // creation order. The old ORDER BY created_at DESC was not stable —
+  // all four mocks were created by one migration in the same second, so
+  // equal created_at values could come back in any order (and did change
+  // after an admin date PATCH).
+  const { rows } = await db.query(
+    `SELECT * FROM subject_mocks ORDER BY open_date ASC NULLS LAST,
+       CASE subject_id WHEN 'english' THEN 0 WHEN 'asf' THEN 1 WHEN 'pakstudy' THEN 2
+         WHEN 'gk' THEN 3 WHEN 'maths' THEN 4 WHEN 'islamiat' THEN 5 ELSE 6 END,
+       created_at ASC`
+  );
   const mine = rows.filter((m) => mockVisibleTo(m, req.user.id));
   const out = [];
   for (const m of mine) {

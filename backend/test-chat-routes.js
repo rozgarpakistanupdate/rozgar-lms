@@ -27,6 +27,7 @@ const store = {
   chat_mutes: [],
   chat_hidden: [],
   chat_settings: { announcement_only: false, slow_mode_seconds: 30 },
+  subject_mocks: [],
 };
 
 function seedStudent(id, username, name, role, password) {
@@ -45,6 +46,19 @@ const S2_ID = uuid();
 seedStudent(ADMIN_ID, "admin", "Admin — Rozgar Pakistan Update", "admin", "Test1234");
 seedStudent(S1_ID, "muqaddas", "Muqaddas", "student", "Test1234");
 seedStudent(S2_ID, "nauman", "Nauman", "student", "Test1234");
+
+// Subject mocks for the order test: same created_at (one migration
+// second), inserted out of order — the API must still return them by
+// open date, then subject order, undated last.
+const MOCK_CREATED = now();
+function seedMock(id, subject_id, title, open_date) {
+  store.subject_mocks.push({ id, subject_id, title, question_count: 50, open_date, max_attempts: 1, assigned_to: [], created_at: MOCK_CREATED });
+}
+seedMock(uuid(), "pakstudy", "Pak Study Mock Test", "2027-01-04");
+seedMock(uuid(), "asf", "ASF Act Mock Test 2", "2026-12-27");
+seedMock(uuid(), "english", "English Mock Test", "2026-12-13");
+seedMock(uuid(), "asf", "ASF Act Mock Test 1", "2026-12-20");
+seedMock(uuid(), "gk", "GK Mock Test", null);
 
 function byId(arr, id) { return arr.find((r) => r.id === id); }
 function cmpDesc(a, b) {
@@ -250,6 +264,22 @@ const fakeDb = {
     if (/SELECT id, username, role FROM students WHERE id = \$1/.test(t)) {
       const s = byId(store.students, params[0]);
       return { rows: s ? [{ id: s.id, username: s.username, role: s.role }] : [] };
+    }
+    // subject mocks (order test): mirror the API's deterministic order —
+    // open date first, then subject order, undated last, then creation.
+    if (/SELECT \* FROM subject_mocks ORDER BY/.test(t)) {
+      const order = { english: 0, asf: 1, pakstudy: 2, gk: 3, maths: 4, islamiat: 5 };
+      const rows = store.subject_mocks.slice().sort((a, b) => {
+        if (a.open_date !== b.open_date) return !a.open_date ? 1 : (!b.open_date ? -1 : (a.open_date < b.open_date ? -1 : 1));
+        const oa = order[a.subject_id] == null ? 99 : order[a.subject_id];
+        const ob = order[b.subject_id] == null ? 99 : order[b.subject_id];
+        if (oa !== ob) return oa - ob;
+        return new Date(a.created_at) - new Date(b.created_at);
+      });
+      return { rows };
+    }
+    if (/SELECT attempt_count FROM quiz_attempts WHERE student_id = \$1 AND quiz_key = \$2 LIMIT 1/.test(t)) {
+      return { rows: [] };
     }
     throw new Error("fakeDb: unhandled query: " + text.slice(0, 120));
   },
@@ -494,6 +524,37 @@ async function call(method, path, token, body) {
     ok("hidden pinned message still in others' pins", r.body.length === 1);
     r = await call("GET", "/api/chat/messages?q=nauman", s1Tok);
     ok("search also hides my hidden messages", r.body.messages.filter((m) => m.id === msgA).length === 0);
+
+    // Admin bypasses chat restrictions (defect a): announcement-only on,
+    // a muted student is blocked, the admin is not.
+    r = await call("POST", "/api/admin/chat/settings", adminTok, { announcement_only: true, slow_mode_seconds: 0 });
+    ok("announcement-only on", r.status === 200 && r.body.settings.announcement_only === true);
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "student during announcement-only" });
+    ok("student blocked while announcement-only is on", r.status === 403);
+    r = await call("POST", "/api/chat/messages", adminTok, { body: "Admin announcement — mock tests 13 Dec se" });
+    ok("admin can post while announcement-only is on", r.status === 201);
+    r = await call("POST", "/api/admin/chat/settings", adminTok, { announcement_only: false, slow_mode_seconds: 0 });
+    ok("announcement-only off again", r.status === 200 && r.body.settings.announcement_only === false);
+    r = await call("POST", "/api/admin/chat/mute", adminTok, { student_id: S1_ID, duration_hours: 1, reason: "test mute" });
+    ok("admin mutes a student", r.status === 200);
+    r = await call("GET", "/api/chat/messages", s1Tok);
+    ok("muted student sees muted_until", r.status === 200 && !!r.body.muted_until);
+    r = await call("GET", "/api/chat/messages", adminTok);
+    ok("admin sees no muted_until", r.status === 200 && r.body.muted_until == null);
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "muted student tries to post" });
+    ok("muted student cannot post", r.status === 403);
+    r = await call("POST", "/api/chat/messages", adminTok, { body: "Admin post while a student is muted" });
+    ok("admin can post while a student is muted", r.status === 201);
+    r = await call("DELETE", "/api/admin/chat/mute/" + S1_ID, adminTok);
+    ok("admin unmutes the student", r.status === 200);
+    r = await call("POST", "/api/chat/messages", s1Tok, { body: "back after unmute" });
+    ok("student can post after unmute", r.status === 201);
+
+    // Subject mock order (defect d): open date, then subject order,
+    // undated last — stable even though all five share one created_at.
+    r = await call("GET", "/api/subject-mocks", s1Tok);
+    ok("mock list order is open-date then subject order", r.status === 200 && r.body.length === 5 &&
+      r.body.map((m) => m.title).join("|") === "English Mock Test|ASF Act Mock Test 1|ASF Act Mock Test 2|Pak Study Mock Test|GK Mock Test");
 
     // Pagination: latest 50 then older via cursor
     r = await call("GET", "/api/chat/messages", s1Tok);
