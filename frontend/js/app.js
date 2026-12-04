@@ -393,6 +393,13 @@
     subjectTab = "overview";
     var content = $("content");
     if (content) content.innerHTML = "";
+    // The view heading lives outside #content (topbar #pageTitle) and was
+    // left showing the previous user's view (e.g. "Admin Panel") until the
+    // next showView() ran after the data fetch — a student briefly saw an
+    // admin heading over an empty page. Reset it synchronously here, so the
+    // first thing a freshly logged-in user sees is "Dashboard".
+    var title = $("pageTitle");
+    if (title) title.textContent = "Dashboard";
   }
   function ensureSchedule() {
     if (scheduleLoaded) return Promise.resolve(scheduleData);
