@@ -1102,7 +1102,7 @@
       return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Complete Handout — ASF Act (Q1–Q99)</b><span>All 9 lectures in one document · Video: Educate Pakistan with Muhammad Nasir</span></div><button class="btn small gold" data-completehandout="asf">View handout</button></div>';
     }
     var total = s.topics.reduce(function (n, t) { return n + (t.mcq_count || 0); }, 0);
-    return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Complete Handout — ' + esc(s.name) + " (All " + s.topics.length + ' Lectures)</b><span>All ' + s.topics.length + " lectures in one document" + (total ? " · " + total + " questions" : "") + '</span></div><button class="btn small gold" data-completehandout="' + s.id + '">View handout</button></div>';
+    return '<div class="handout-row"><span class="fi">PDF</span><div style="flex:1; min-width:200px;"><b>Complete Handout — ' + esc(s.name) + " (All " + s.topics.length + ' Lectures)</b><span>All ' + s.topics.length + " lectures in one document" + (total ? " · " + total + " MCQs" : "") + '</span></div><button class="btn small gold" data-completehandout="' + s.id + '">View handout</button></div>';
   }
   function bindCompleteHandout() {
     document.querySelectorAll("[data-completehandout]").forEach(function (b) {
@@ -1450,7 +1450,7 @@
       var html = '<div class="wm"><img src="assets/logo.png" alt="" style="width:230px; height:230px; border-radius:50%;" /></div>' +
         '<div class="hd-head"><img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="54" height="54" style="border-radius:50%;" /><div><b>Rozgar Pakistan Update</b><span>ASF Preparation · Official Handout</span></div></div>' +
         '<div class="hd-title">Handout ' + (idx + 1) + " — " + esc(t.title) + "</div>" +
-        '<p class="hd-meta">' + s.name + (t.topic_date ? " · " + dispDate(t.topic_date) : "") + (mcqs.length ? " · " + mcqs.length + " questions" : "") + " · " + videoLine + "</p>";
+        '<p class="hd-meta">' + s.name + (t.topic_date ? " · " + dispDate(t.topic_date) : "") + (mcqs.length ? " · " + mcqs.length + " MCQs" : "") + " · " + videoLine + "</p>";
       // Key Points first (non-ASF topics have notes AND questions; ASF
       // handouts stay exactly as they are — questions only).
       if (s.id !== "asf" && t.notes && t.notes.length) {
