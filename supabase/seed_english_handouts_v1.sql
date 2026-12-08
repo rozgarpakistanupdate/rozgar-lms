@@ -85,7 +85,7 @@ INSERT INTO notes (topic_id, idx, text_en, text_ru) VALUES (
 - Learn the definitions with one example each — most MCQs ask "identify the part of speech of the underlined word".
 - Do not confuse adjective of quantity (how much — little, much, some) with adjective of number (how many — few, many, two, first).
 - Appositive case is a favourite MCQ: a phrase beside a noun that explains it ("the Poet of the East").
-Handout source: English Lecture 1 video transcript. Quiz for this lecture: 10 MCQs (see seed/mcqs/english-lecture-01-quiz.json).$q$, $q$Parts of Speech se taqreeban 13 MCQs aate hain — definition ek example ke saath yaad karo. Quantity (how much — little, much) aur Number (how many — few, many) mein farq yaad rakho, aur Appositive Case sab se zyada poocha jata hai.$q$);
+Quiz for this lecture: 10 MCQs.$q$, $q$Parts of Speech se taqreeban 13 MCQs aate hain — definition ek example ke saath yaad karo. Quantity (how much — little, much) aur Number (how many — few, many) mein farq yaad rakho, aur Appositive Case sab se zyada poocha jata hai.$q$);
 INSERT INTO notes (topic_id, idx, text_en, text_ru) VALUES (
   (SELECT id FROM topics WHERE subject_id = 'english' AND idx = 1), 0, $q$What this lecture covers: Lecture 1 covered Noun, Pronoun and Adjective. This lecture completes the eight parts of speech with the remaining four:
 1. Adverb
@@ -170,7 +170,7 @@ INSERT INTO notes (topic_id, idx, text_en, text_ru) VALUES (
 - Do not confuse an adverb of time (yesterday, now, soon) with a preposition of time (after lunch, at night) — the adverb stands alone, the preposition comes before a noun.
 - Correlative conjunctions always come in pairs — either...or, neither...nor, both...and, not only...but also.
 - An interjection is the easiest mark in the paper: any sudden feeling word (Hurrah! Alas! Bravo!) is an interjection.
-Handout source: English Lecture 2 video transcript. Quiz for this lecture: 10 MCQs (see seed/mcqs/english-lecture-02-quiz.json).$q$, $q$Paper mein underlined lafz ka part of speech poocha jata hai — poora jumla parho aur lafz ka kaam dekho. Adverb ke liye how/when/where/how much poochho. Correlative hamesha jore mein aate hain, aur interjection sab se asaan number hai.$q$);
+Quiz for this lecture: 10 MCQs.$q$, $q$Paper mein underlined lafz ka part of speech poocha jata hai — poora jumla parho aur lafz ka kaam dekho. Adverb ke liye how/when/where/how much poochho. Correlative hamesha jore mein aate hain, aur interjection sab se asaan number hai.$q$);
 INSERT INTO notes (topic_id, idx, text_en, text_ru) VALUES (
   (SELECT id FROM topics WHERE subject_id = 'english' AND idx = 2), 0, $q$What is a Tense?: A tense shows the time of an action — whether it happened in the past, is happening now, or will happen in the future. English has three main tenses, and each has four forms:
 Tense — Indefinite (Simple) — Continuous — Perfect — Perfect Continuous
@@ -255,7 +255,7 @@ INSERT INTO notes (topic_id, idx, text_en, text_ru) VALUES (
 - In passive voice questions, the first thing to check is whether the subject is doing the action or receiving it.
 - Learn the passive formula be + V3 in every tense — most passive MCQs are just this pattern with different helping verbs.
 - The Past Perfect appears whenever two past actions are joined by "before" or "after" — the earlier action takes "had + V3".
-Handout source: English Lecture 3 video transcript. Quiz for this lecture: 15 MCQs (see seed/mcqs/english-lecture-03-quiz.json).$q$, $q$Tense helping verb + main verb ki form se pehchano. 'Since/for' ka matlab aksar Perfect Continuous hota hai. Passive mein pehle dekho subject kaam kar raha hai ya us par kaam ho raha hai. 'Before/after' ke saath pehla past kaam hamesha had + V3 hota hai.$q$);
+Quiz for this lecture: 15 MCQs.$q$, $q$Tense helping verb + main verb ki form se pehchano. 'Since/for' ka matlab aksar Perfect Continuous hota hai. Passive mein pehle dekho subject kaam kar raha hai ya us par kaam ho raha hai. 'Before/after' ke saath pehla past kaam hamesha had + V3 hota hai.$q$);
 INSERT INTO notes (topic_id, idx, text_en, text_ru) VALUES (
   (SELECT id FROM topics WHERE subject_id = 'english' AND idx = 3), 0, $q$What is Narration?: Narration means reporting what someone said. There are two ways to do it:
 Form — What it is — Example
@@ -360,7 +360,7 @@ INSERT INTO notes (topic_id, idx, text_en, text_ru) VALUES (
 - Tomorrow → the next day, yesterday → the day before, now → then — these three changes appear in almost every paper.
 - A universal truth never changes tense — if the sentence is always true, keep it in the present.
 - For exclamations, first check the feeling (joy / sorrow / surprise) — the reporting verb follows the feeling.
-Handout source: English Lecture 4 video transcript. Quiz for this lecture: 15 MCQs (see seed/mcqs/english-lecture-04-quiz.json).$q$, $q$Sab se zyada tense ek step peeche wala rule poocha jata hai. Indirect mein sawal ka nishan aur sawal wali tartib kabhi nahi rehti. 'Said to me' hamesha 'told me' banta hai. Tomorrow, yesterday aur now ke badle hue lafz taqreeban har paper mein aate hain.$q$);
+Quiz for this lecture: 15 MCQs.$q$, $q$Sab se zyada tense ek step peeche wala rule poocha jata hai. Indirect mein sawal ka nishan aur sawal wali tartib kabhi nahi rehti. 'Said to me' hamesha 'told me' banta hai. Tomorrow, yesterday aur now ke badle hue lafz taqreeban har paper mein aate hain.$q$);
 INSERT INTO notes (topic_id, idx, text_en, text_ru) VALUES (
   (SELECT id FROM topics WHERE subject_id = 'english' AND idx = 4), 0, $q$The building blocks of a sentence: Every sentence has two main parts:
 Part — Meaning — Example
@@ -442,7 +442,7 @@ INSERT INTO notes (topic_id, idx, text_en, text_ru) VALUES (
 - A clause that begins with when / where / because / if and modifies the verb is an adverb clause.
 - An infinitive is easy to spot: it always begins with "to" + the base verb.
 - In "to + verb" questions, check the job: subject or object = noun use; purpose ("a book to read") = adjective/adverb use — but the form is always an infinitive.
-Handout source: English Lecture 5 video transcript. Quiz for this lecture: 15 MCQs (see seed/mcqs/english-lecture-05-quiz.json).$q$, $q$Pehle dekho group mein subject aur verb hai ya nahi — nahi hai to phrase. Gerund aur participle mein farq: noun ka kaam = gerund, adjective ka kaam = participle. 'Who/which/that' se shuru ho kar noun ki wazahat kare to adjective clause; 'when/because/if' se shuru ho kar verb ko modify kare to adverb clause. 'To + verb' hamesha infinitive hota hai.$q$);
+Quiz for this lecture: 15 MCQs.$q$, $q$Pehle dekho group mein subject aur verb hai ya nahi — nahi hai to phrase. Gerund aur participle mein farq: noun ka kaam = gerund, adjective ka kaam = participle. 'Who/which/that' se shuru ho kar noun ki wazahat kare to adjective clause; 'when/because/if' se shuru ho kar verb ko modify kare to adverb clause. 'To + verb' hamesha infinitive hota hai.$q$);
 INSERT INTO notes (topic_id, idx, text_en, text_ru) VALUES (
   (SELECT id FROM topics WHERE subject_id = 'english' AND idx = 5), 0, $q$What is a Sentence?: A sentence is a group of words that expresses a complete thought (complete sense).
 "The sun rises in the east." — a complete thought.
@@ -514,7 +514,7 @@ INSERT INTO notes (topic_id, idx, text_en, text_ru) VALUES (
 - For articles, always listen to the first sound, not the first letter — silent "h" (honest, hour) takes "an"; "yoo" sound (university, European) takes "a".
 - "The" + superlative is a fixed rule: the best, the tallest, the most intelligent — always "the".
 - Unique things (sun, moon, earth, sky) always take "the" — there is only one of each.
-Handout source: English Lecture 6 video transcript. Quiz for this lecture: 10 MCQs (see seed/mcqs/english-lecture-06-quiz.json).$q$, $q$Sentence ki qism ke liye pehle ending mark dekho. 'May' + dua = hamesha Optative. Article ke liye pehli awaaz suno, pehla harf nahi. Superlative ke saath hamesha 'the' lagta hai. Sun, moon, earth jaisi aik hi cheezon ke saath hamesha 'the'.$q$);
+Quiz for this lecture: 10 MCQs.$q$, $q$Sentence ki qism ke liye pehle ending mark dekho. 'May' + dua = hamesha Optative. Article ke liye pehli awaaz suno, pehla harf nahi. Superlative ke saath hamesha 'the' lagta hai. Sun, moon, earth jaisi aik hi cheezon ke saath hamesha 'the'.$q$);
 COMMIT;
 
 -- Verify after running: SELECT count(*) FROM notes n JOIN topics t ON t.id = n.topic_id WHERE t.subject_id = 'english';  -- 40
