@@ -1029,7 +1029,7 @@ app.post("/api/results", authRequired, async (req, res) => {
 
 app.get("/api/results/mine", authRequired, async (req, res) => {
   const { rows } = await db.query(
-    "SELECT id, kind, subject, title, score, total, percentage, taken_at FROM results WHERE student_id = $1 ORDER BY taken_at DESC LIMIT 100",
+    "SELECT id, kind, subject, title, score, total, percentage, quiz_key, taken_at FROM results WHERE student_id = $1 ORDER BY taken_at DESC LIMIT 100",
     [req.user.id]
   );
   res.json(rows);
@@ -1055,19 +1055,27 @@ app.get("/api/results/:id", authRequired, async (req, res) => {
   });
 });
 
-app.get("/api/leaderboard", authRequired, async (req, res) => {
-  // The admin account never appears on the leaderboard — students only.
-  // (Admin-facing results live in /api/admin/results, which is unfiltered.)
+app.get("/api/leaderboard", authRequired, adminRequired, async (req, res) => {
+  // Admin-only leaderboard: one row per student with all quiz/mock marks
+  // combined. (Previously every result was its own row, so one student
+  // appeared repeatedly and 5-MCQ and 10-MCQ quizzes were ranked as if
+  // they were the same test.) Students only ever see their own results.
   const { rows } = await db.query(
-    `SELECT r.id, r.student_id, s.name AS student_name, s.username AS username, r.kind, r.subject, r.title AS test,
-            r.score, r.total, r.percentage, r.taken_at,
-            RANK() OVER (ORDER BY r.percentage DESC, r.score DESC, r.taken_at ASC) AS rank
+    `SELECT s.id AS student_id, s.name AS student_name, s.username AS username,
+            COUNT(r.id)::int AS tests_taken,
+            COALESCE(SUM(r.score), 0)::int AS score,
+            COALESCE(SUM(r.total), 0)::int AS total,
+            CASE WHEN COALESCE(SUM(r.total), 0) > 0
+              THEN ROUND((SUM(r.score)::numeric / SUM(r.total)::numeric) * 100)::int
+              ELSE 0 END AS percentage,
+            MAX(r.taken_at) AS last_taken_at
      FROM results r JOIN students s ON s.id = r.student_id
      WHERE s.role <> 'admin'
-     ORDER BY r.percentage DESC, r.score DESC, r.taken_at ASC
-     LIMIT 200`
+     GROUP BY s.id, s.name, s.username
+     ORDER BY percentage DESC, score DESC, last_taken_at ASC
+     LIMIT 500`
   );
-  res.json(rows);
+  res.json(rows.map((r, i) => ({ ...r, rank: i + 1 })));
 });
 
 // Topic complete marks (per student — replaces the old per-device localStorage).
@@ -1095,7 +1103,7 @@ app.post("/api/progress", authRequired, async (req, res) => {
       "SELECT COUNT(*) AS c FROM questions WHERE subject_id = $1 AND kind = 'lecture' AND topic_idx = $2",
       [subject, +topic]
     );
-    if (+qc.rows[0].c > 0 && !(await hasLectureQuizAttempt(req.user.id, subject, +topic))) {
+    if (+qc[0].c > 0 && !(await hasLectureQuizAttempt(req.user.id, subject, +topic))) {
       return res.status(403).json({ error: "Pehle is lecture ka quiz do — quiz attempt karne ke baad hi topic complete hoga." });
     }
   }
@@ -1293,7 +1301,7 @@ app.delete("/api/admin/students/:id", authRequired, adminRequired, async (req, r
 app.get("/api/admin/results", authRequired, adminRequired, async (req, res) => {
   const { rows } = await db.query(
     `SELECT r.id, s.name AS student_name, s.username AS username, s.email, r.kind, r.subject, r.title AS test,
-            r.score, r.total, r.percentage, r.taken_at
+            r.score, r.total, r.percentage, r.quiz_key, r.taken_at
      FROM results r JOIN students s ON s.id = r.student_id
      ORDER BY r.taken_at DESC LIMIT 500`
   );

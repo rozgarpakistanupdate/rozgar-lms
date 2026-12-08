@@ -29,6 +29,9 @@ const store = {
   chat_settings: { announcement_only: false, slow_mode_seconds: 30 },
   subject_mocks: [],
   login_logs: [],
+  results: [],
+  progress: [],
+  quiz_attempts: [],
 };
 
 function seedStudent(id, username, name, role, password) {
@@ -47,6 +50,14 @@ const S2_ID = uuid();
 seedStudent(ADMIN_ID, "admin", "Admin — Rozgar Pakistan Update", "admin", "Test1234");
 seedStudent(S1_ID, "muqaddas", "Muqaddas", "student", "Test1234");
 seedStudent(S2_ID, "nauman", "Nauman", "student", "Test1234");
+// Leaderboard fixture: Muqaddas has a 10-MCQ and a 5-MCQ result; the
+// admin leaderboard must combine them into ONE row (15/15), not two rows.
+store.results.push(
+  { id: uuid(), student_id: S1_ID, kind: "lecture", subject: "english", title: "English — Lecture Quiz", score: 10, total: 10, percentage: 100, quiz_key: "lec:english:0:0", taken_at: now() },
+  { id: uuid(), student_id: S1_ID, kind: "weekly", subject: "gk", title: "General Knowledge — Weekly Quiz", score: 5, total: 5, percentage: 100, quiz_key: "weekly:gk", taken_at: now() },
+  { id: uuid(), student_id: S2_ID, kind: "lecture", subject: "english", title: "English — Lecture Quiz", score: 8, total: 10, percentage: 80, quiz_key: "lec:english:0:0", taken_at: now() }
+);
+store.quiz_attempts.push({ student_id: S1_ID, quiz_key: "lec:english:0:0", score: 10, total: 10, attempt_count: 1, taken_at: now() });
 
 // Subject mocks for the order test: same created_at (one migration
 // second), inserted out of order — the API must still return them by
@@ -310,6 +321,39 @@ const fakeDb = {
         return { id: l.id, student_id: l.student_id, logged_in_at: l.logged_in_at, device: l.device, username: s.username, name: s.name };
       });
       return { rows };
+    }
+    // Leaderboard (admin-only aggregate: one row per student).
+    if (/FROM results r JOIN students s ON s\.id = r\.student_id/.test(t) && /GROUP BY s\.id/.test(t)) {
+      const byStudent = {};
+      store.results.forEach((r) => {
+        const st = byId(store.students, r.student_id);
+        if (!st || st.role === "admin") return;
+        byStudent[st.id] = byStudent[st.id] || { student_id: st.id, student_name: st.name, username: st.username, tests_taken: 0, score: 0, total: 0, last_taken_at: r.taken_at };
+        const row = byStudent[st.id];
+        row.tests_taken++; row.score += r.score; row.total += r.total;
+        if (new Date(r.taken_at) > new Date(row.last_taken_at)) row.last_taken_at = r.taken_at;
+      });
+      const rows = Object.values(byStudent).map((r) => ({ ...r, percentage: r.total ? Math.round((r.score / r.total) * 100) : 0 }))
+        .sort((a, b) => b.percentage - a.percentage || b.score - a.score);
+      return { rows };
+    }
+    // Progress / mark-complete.
+    if (/SELECT COUNT\(\*\) AS c FROM questions WHERE subject_id = \$1 AND kind = 'lecture' AND topic_idx = \$2/.test(t)) {
+      return { rows: [{ c: 10 }] };
+    }
+    if (/SELECT 1 FROM quiz_attempts WHERE student_id = \$1 AND quiz_key LIKE \$2 LIMIT 1/.test(t)) {
+      const prefix = String(params[1]).replace(/%$/, "");
+      const found = store.quiz_attempts.some((a) => a.student_id === params[0] && a.quiz_key.startsWith(prefix));
+      return { rows: found ? [{ "?column?": 1 }] : [] };
+    }
+    if (/INSERT INTO progress \(student_id, subject_id, topic_idx, done\)/.test(t)) {
+      const ex = store.progress.find((x) => x.student_id === params[0] && x.subject_id === params[1] && x.topic_idx === params[2]);
+      if (ex) ex.done = !!params[3];
+      else store.progress.push({ student_id: params[0], subject_id: params[1], topic_idx: params[2], done: !!params[3] });
+      return { rows: [], rowCount: 1 };
+    }
+    if (/SELECT subject_id, topic_idx, done FROM progress WHERE student_id = \$1/.test(t)) {
+      return { rows: store.progress.filter((x) => x.student_id === params[0]) };
     }
     throw new Error("fakeDb: unhandled query: " + text.slice(0, 120));
   },
@@ -625,6 +669,21 @@ async function call(method, path, token, body, extraHeaders) {
     ok("admin Add Student still creates a student after register closed", r.status === 201 && r.body.username === "afterclose");
     r = await call("POST", "/api/auth/login", null, { identifier: "muqaddas", password: "Test1234" });
     ok("login still works after register closed", r.status === 200 && r.body.user && r.body.user.username === "muqaddas");
+
+    // Leaderboard is admin-only and aggregated (8 Dec 2026): a student
+    // gets 403; the admin sees one combined row per student.
+    r = await call("GET", "/api/leaderboard", s1Tok);
+    ok("student cannot open leaderboard", r.status === 403);
+    r = await call("GET", "/api/leaderboard", adminTok);
+    ok("admin leaderboard combines 5 and 10 MCQ results into one row", r.status === 200 && r.body.length === 2 &&
+      r.body[0].username === "muqaddas" && r.body[0].tests_taken === 2 && r.body[0].score === 15 && r.body[0].total === 15 && r.body[0].percentage === 100 && r.body[0].rank === 1 &&
+      r.body[1].username === "nauman" && r.body[1].score === 8 && r.body[1].total === 10);
+    // Mark topic complete after its quiz (regression: qc.rows bug made
+    // this throw, so the button appeared to do nothing).
+    r = await call("POST", "/api/progress", s1Tok, { subject: "english", topic: 0, done: true });
+    ok("mark topic complete works after lecture quiz", r.status === 200 && r.body.ok === true);
+    r = await call("GET", "/api/progress", s1Tok);
+    ok("progress returns the completed topic", r.status === 200 && r.body.some((x) => x.subject_id === "english" && x.topic_idx === 0 && x.done === true));
 
     // Pagination: latest 50 then older via cursor
     r = await call("GET", "/api/chat/messages", s1Tok);
