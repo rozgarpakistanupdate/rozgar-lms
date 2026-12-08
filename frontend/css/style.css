@@ -627,3 +627,23 @@
         .chat-photo { max-width: 220px; max-height: 220px; }
         .chat-audio { max-width: 210px; }
       }
+
+      /* ---------- Collapsed key points + admin lists (8 Dec 2026) ---------- */
+      .notes-collapse { padding: 0; overflow: hidden; }
+      .notes-collapse > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 0.6rem; padding: 0.85rem 1.05rem; font-weight: 800; color: var(--green-text); }
+      .notes-collapse > summary::-webkit-details-marker { display: none; }
+      .notes-collapse .notes-count { margin-left: auto; font-size: 0.82rem; font-weight: 700; color: var(--muted); }
+      .notes-collapse .notes-arrow { color: var(--muted); transition: transform 0.2s ease; }
+      .notes-collapse[open ] .notes-arrow { transform: rotate(180deg); }
+      .notes-collapse > ul { padding: 0 1.05rem 1rem 2.2rem; }
+      .admin-collapse { margin-bottom: 1rem; padding: 0; overflow: hidden; }
+      .admin-collapse > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap; padding: 1.05rem 1.25rem; }
+      .admin-collapse > summary::-webkit-details-marker { display: none; }
+      .admin-collapse > summary:hover { background: var(--surface-2); }
+      .admin-collapse-title { font-size: 1.05rem; font-weight: 800; color: var(--ink); }
+      .admin-collapse-meta { font-size: 0.86rem; color: var(--muted); font-weight: 600; }
+      .admin-collapse-arrow { margin-left: auto; color: var(--muted); font-size: 1.1rem; transition: transform 0.2s ease; }
+      .admin-collapse[open ] .admin-collapse-arrow { transform: rotate(180deg); }
+      .admin-collapse-body { border-top: 1px solid var(--line); padding: 1rem 1.25rem 1.2rem; }
+      .admin-collapse .admin-collapse { margin: 1rem 0 0; }
+      .admin-search { width: 100%; }
