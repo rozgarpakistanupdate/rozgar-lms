@@ -383,6 +383,40 @@
   }
   function refreshAttempts() { attemptsLoaded = false; return ensureAttempts(); }
   function refreshResults() { resultsLoaded = false; return ensureResults(); }
+  function refreshProgress() {
+    return apiOrNull("/api/progress").then(function (r) {
+      if (!r) return progress;
+      progress = {};
+      r.forEach(function (p) { if (p.done) progress[p.subject_id + "-" + p.topic_idx] = true; });
+      return progress;
+    });
+  }
+  function gradeFor(pct) {
+    if (pct >= 90) return "A+";
+    if (pct >= 80) return "A";
+    if (pct >= 70) return "B";
+    if (pct >= 60) return "C";
+    if (pct >= 50) return "D";
+    return "F";
+  }
+  // Old lecture-quiz results were saved without the lecture number
+  // ("English — Lecture Quiz"). Recover it from quiz_key so My Results and
+  // the admin Results list read "English — Lecture Quiz 1".
+  function resultDisplayTitle(r) {
+    var title = String((r && (r.title || r.test)) || "Quiz");
+    var key = String((r && r.quiz_key) || "");
+    var m = key.match(/^lec:[^:]+:(\d+):\d+$/) || key.match(/^asflec:(\d+)$/);
+    if (m && !/Lecture Quiz\s+\d+\s*$/i.test(title)) title += " " + (+m[1] + 1);
+    return title;
+  }
+  // Collapsed-by-default admin section with an arrow: long lists stay shut
+  // until the admin clicks the heading, so the panel does not scroll forever.
+  function adminCollapseHTML(title, meta, bodyHTML) {
+    return '<details class="card admin-collapse"><summary><span class="admin-collapse-title">' + title + '</span>' +
+      (meta ? '<span class="admin-collapse-meta">' + meta + '</span>' : '') +
+      '<span class="admin-collapse-arrow" aria-hidden="true">▾</span></summary>' +
+      '<div class="admin-collapse-body">' + bodyHTML + '</div></details>';
+  }
 
   function boot() {
     loadSocials();
@@ -455,7 +489,8 @@
   function showView(view, arg, fromBack) {
     // Admin-only views can never render for a non-admin — even from a
     // stale back-stack entry left over from another user's session.
-    if (view === "admin" && (!session || session.role !== "admin")) view = "dashboard";
+    if ((view === "admin" || view === "leaderboard") && (!session || session.role !== "admin")) view = "dashboard";
+    if (view === "leaderboard") view = "admin";
     // Leaving the chat stops its 5-second refresh.
     if (view !== "chat") stopChatPoll();
     // The quiz is transient: leaving it never pushes it onto the back stack,
@@ -481,7 +516,6 @@
       handouts: renderHandouts,
       mock: renderMockIntro,
       results: renderResults,
-      leaderboard: renderLeaderboard,
       chat: renderChat,
       fee: renderFee,
       help: renderHelp,
@@ -748,7 +782,7 @@
               '<button class="btn small ghost" data-lecquiz="' + i + ":" + li + '" data-qfrom="lectures">Quiz</button></div>';
           }
         });
-        html += '<div class="notes"><h5>Topic Notes — key points</h5><ul>' + t.notes.map(function (n) { return noteHTML(n); }).join("") + "</ul></div>";
+        html += '<details class="notes notes-collapse"><summary><span>Topic Notes — key points</span><span class="notes-count">' + t.notes.length + ' points</span><span class="notes-arrow" aria-hidden="true">▾</span></summary><ul>' + t.notes.map(function (n) { return noteHTML(n); }).join("") + "</ul></details>";
         html += '<div class="topic-actions">' + (done ? '<button class="btn small ghost" data-undone="' + i + '">Remove complete mark</button>' : (canMarkComplete(s, i) ? '<button class="btn small" data-done="' + i + '">Mark topic complete</button>' : '<span class="lock-note">Pehle is lecture ka quiz do — phir topic complete hoga.</span>')) + "</div>";
         }
         html += "</div></div>";
@@ -1776,12 +1810,12 @@
     var s = getSubject(subjectId);
     api("/api/quizzes/lecture?subject=" + subjectId + "&topic=" + topicIdx + "&lecture=" + lectureIdx).then(function (j) {
       var t = (subjectCache[subjectId] || s).topics[topicIdx];
-      launchQuiz("lecture", s.name + " — Lecture Quiz", j.questions, (j.time_minutes || 5) * 60, s.name, subjectId, null, "lec:" + subjectId + ":" + topicIdx + ":" + lectureIdx, 1, quizReturnFor(subjectId, fromTab || "quizzes"));
+      launchQuiz("lecture", s.name + " — Lecture Quiz " + (topicIdx + 1), j.questions, (j.time_minutes || 5) * 60, s.name, subjectId, null, "lec:" + subjectId + ":" + topicIdx + ":" + lectureIdx, 1, quizReturnFor(subjectId, fromTab || "quizzes"));
     }).catch(function (err) { toast(err.message); });
   }
   function startAsfLectureQuiz(topicIdx, fromTab) {
     api("/api/quizzes/asf-lecture?topic=" + topicIdx).then(function (j) {
-      launchQuiz("asflec", "ASF Act — Lecture Quiz", j.questions, (j.time_minutes || 10) * 60, "ASF Act", "asf", null, "asflec:" + topicIdx, 1, quizReturnFor("asf", fromTab || "quizzes"));
+      launchQuiz("asflec", "ASF Act — Lecture Quiz " + (topicIdx + 1), j.questions, (j.time_minutes || 10) * 60, "ASF Act", "asf", null, "asflec:" + topicIdx, 1, quizReturnFor("asf", fromTab || "quizzes"));
     }).catch(function (err) { toast(err.message); });
   }
   function startAsfMock(n) {
@@ -1980,10 +2014,11 @@
       answers: answersObj,
     };
     api("/api/results", { method: "POST", body: body }).then(function (j) {
-      // Re-fetch the attempt list + my results so the lock state is correct everywhere.
-      refreshAttempts();
-      refreshResults();
-      renderQuizResult(j, auto);
+      // Re-fetch attempts, results AND progress so the next lecture unlocks
+      // and progress updates in this same session (no refresh/re-login).
+      return Promise.all([refreshAttempts(), refreshResults(), refreshProgress()]).then(function () {
+        renderQuizResult(j, auto);
+      });
     }).catch(function (err) {
         quiz.submitted = false;
         $("content").innerHTML = '<div class="card empty"><p>Could not submit: ' + esc(err.message) + '</p><p><button class="btn gold" id="retrySubmit">Try again</button></p></div>';
@@ -2082,11 +2117,11 @@
       if (!myResults.length) {
         html += '<div class="card empty"><h3 style="margin:0 0 0.4rem; color:var(--ink);">No results yet</h3><p style="margin:0;">Attempt a lecture quiz, a weekly quiz or a mock test — your results will appear here.</p></div>';
       } else {
-        html += '<div class="card"><div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Test</th><th>Score</th><th>Percentage</th><th>Date</th><th>Report</th></tr>' +
+        html += '<div class="card"><div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Test</th><th>Marks</th><th>Percentage</th><th>Grade</th><th>Date</th><th>Report</th></tr>' +
           myResults.map(function (r) {
             var total = r.total || 0;
             var pct = total ? Math.round((r.score / total) * 100) : 0;
-            return "<tr><td><b>" + esc(r.title) + "</b><br><span style='color:var(--muted); font-size:0.86rem;'>" + esc(r.subject || "") + "</span></td><td><b>" + r.score + "/" + total + "</b></td><td>" + pct + "%</td><td>" + new Date(r.taken_at).toLocaleDateString() + '</td><td><button class="btn small ghost" data-report="' + r.id + '">View report</button></td></tr>';
+            return "<tr><td><b>" + esc(resultDisplayTitle(r)) + "</b><br><span style='color:var(--muted); font-size:0.86rem;'>" + esc(r.subject || "") + "</span></td><td><b>" + r.score + "/" + total + "</b></td><td>" + pct + "%</td><td><b>" + gradeFor(pct) + "</b></td><td>" + new Date(r.taken_at).toLocaleDateString() + '</td><td><button class="btn small ghost" data-report="' + r.id + '">View report</button></td></tr>';
           }).join("") + "</table></div></div>";
       }
       content.innerHTML = html;
@@ -2135,43 +2170,6 @@
       $("reportDlPdf").addEventListener("click", function () { downloadResultPdf(j); });
     }).catch(function (err) {
       content.innerHTML = backBarHTML() + '<div class="card empty"><p>Could not load this report: ' + esc(err.message) + "</p></div>";
-      bindBackBar();
-    });
-  }
-
-  /* ==================== LEADERBOARD ==================== */
-  function renderLeaderboard() {
-    var content = $("content");
-    content.innerHTML = backBarHTML() + '<div class="section-title"><h3>Leaderboard</h3></div><div class="card" style="padding:1.2rem;">' + skeletonHTML(4) + "</div>";
-    bindBackBar();
-    apiOrNull("/api/leaderboard").then(function (rows) {
-      rows = rows || [];
-      rows.forEach(function (r) { r._name = r.student_name || r.username || "Student"; });
-      // The current student's best result is pinned at the top.
-      var myBest = null;
-      rows.forEach(function (r) {
-        if (session && r.username && r.username === session.username) {
-          if (!myBest || r.percentage > myBest.percentage || (r.percentage === myBest.percentage && r.score > myBest.score)) myBest = r;
-        }
-      });
-      var myRank = myBest ? (myBest.rank || rows.indexOf(myBest) + 1) : null;
-      var html = backBarHTML() + '<div class="section-title"><h3>Leaderboard</h3><span class="chip gold">Based on mock test results</span></div>';
-      if (myBest) {
-        html += '<div class="card you-card"><div style="flex:1; min-width:200px;"><span class="you-label">Your position</span><b>' + esc(myBest._name) + ' <span class="chip gold">You</span></b><span>Rank #' + myRank + " · Best score " + myBest.score + "/" + myBest.total + " · " + myBest.percentage + "% · " + esc(myBest.test || "Mock test") + "</span></div><span class=\"rank-badge top\">#" + myRank + "</span></div>";
-      }
-      if (!rows.length) {
-        html += '<div class="card empty"><h3 style="margin:0 0 0.4rem; color:var(--ink);">No mock test results yet</h3><p style="margin:0;">Attempt the full mock test to appear on the leaderboard.</p></div>';
-      } else {
-        html += '<div class="card"><div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Rank</th><th style="text-align:left;">Student</th><th>Score</th><th>Percentage</th></tr>' +
-          rows.map(function (r, i) {
-            var me = session && r.username === session.username;
-            var rank = r.rank || (i + 1);
-            var badge = rank === 1 ? "&#129351;" : rank === 2 ? "&#129352;" : rank === 3 ? "&#129353;" : "#" + rank;
-            var cls = (rank <= 3 ? " rank-" + rank : "") + (me ? " me-row" : "");
-            return '<tr class="lb-row' + cls + '"><td><b>' + badge + "</b></td><td><b>" + esc(r._name) + "</b>" + (me ? ' <span class="chip gold">You</span>' : "") + "</td><td><b>" + r.score + "/" + r.total + "</b></td><td>" + r.percentage + "%</td></tr>";
-          }).join("") + "</table></div></div>";
-      }
-      content.innerHTML = html;
       bindBackBar();
     });
   }
@@ -2285,7 +2283,7 @@
     var content = $("content");
     content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading admin panel…</p></div>';
     bindBackBar();
-    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings"), apiOrNull("/api/admin/subject-mocks"), apiOrNull("/api/admin/quizzes"), apiOrNull("/api/assignments"), apiOrNull("/api/handouts"), apiOrNull("/api/admin/chat/settings"), apiOrNull("/api/admin/chat/messages?limit=30"), apiOrNull("/api/admin/login-logs")]).then(function (res) {
+    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings"), apiOrNull("/api/admin/subject-mocks"), apiOrNull("/api/admin/quizzes"), apiOrNull("/api/assignments"), apiOrNull("/api/handouts"), apiOrNull("/api/admin/chat/settings"), apiOrNull("/api/admin/chat/messages?limit=30"), apiOrNull("/api/admin/login-logs"), apiOrNull("/api/leaderboard")]).then(function (res) {
       var students = res[0] || [];
       var results = res[1] || [];
       var mockSettings = res[2] || {};
@@ -2296,6 +2294,7 @@
       var chatAdmin = res[7] || {};
       var chatRecent = res[8] || [];
       var loginLogs = res[9] || [];
+      var leaderboard = res[10] || [];
       var chatSettingsAdmin = chatAdmin.settings || { announcement_only: false, slow_mode_seconds: 30 };
       var chatMutes = chatAdmin.mutes || [];
       var maxAtt = mockSettings.mock_max_attempts || 1;
@@ -2315,11 +2314,18 @@
         '<div class="card stat"><span>Subject mocks</span><b>' + subjectMocks.length + '</b></div>' +
         '<div class="card stat"><span>Mock tests taken</span><b>' + results.filter(function (r) { return r.kind === "mock"; }).length + '</b></div></div>' +
         '<p class="note" style="margin:0.8rem 0 0;">Every list in this panel can be downloaded as CSV — use the Download CSV button on each list.</p></div>' +
-        '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.4rem;">Recent Logins</h4>' +
-        '<p class="note" style="margin:0 0 0.8rem;">Who logged in, when, and from which device — latest 100 logins, newest first. Only you (admin) can see this.</p>' +
-        (loginLogs.length ? '<div>' + loginLogs.map(function (lg) {
-          return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(lg.name || lg.username || "") + ' <span style="color:var(--muted); font-weight:400;">(' + esc(lg.username || "") + ')</span></b><span>' + fmtChatTime(lg.logged_in_at) + " · " + esc(lg.device || "Unknown device") + "</span></div></div>";
-        }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0;">Abhi tak koi login record nahi hai.</p>') + "</div>" +
+        adminCollapseHTML("Leaderboard — Admin Only", leaderboard.length + " students · one row per student",
+          '<p class="note" style="margin:0 0 0.8rem;">Students cannot see this. All quiz/mock marks of each student are combined, so 5-MCQ and 10-MCQ quizzes do not rank as separate rows.</p>' +
+          (leaderboard.length ? '<div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Rank</th><th style="text-align:left;">Student</th><th style="text-align:left;">Username</th><th>Tests</th><th>Total Marks</th><th>Percentage</th><th>Grade</th></tr>' +
+            leaderboard.map(function (r) {
+              var pct = Number(r.percentage) || 0;
+              return '<tr><td><b>#' + r.rank + '</b></td><td><b>' + esc(r.student_name || "") + '</b></td><td>' + esc(r.username || "") + '</td><td>' + r.tests_taken + '</td><td><b>' + r.score + "/" + r.total + '</b></td><td>' + pct + '%</td><td><b>' + gradeFor(pct) + '</b></td></tr>';
+            }).join("") + "</table></div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0;">No results yet.</p>')) +
+        adminCollapseHTML("Recent Logins", loginLogs.length + " logins · admin only",
+          '<p class="note" style="margin:0 0 0.8rem;">Who logged in, when, and from which device — latest 100 logins, newest first. Only you (admin) can see this.</p>' +
+          (loginLogs.length ? '<div>' + loginLogs.map(function (lg) {
+            return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(lg.name || lg.username || "") + ' <span style="color:var(--muted); font-weight:400;">(' + esc(lg.username || "") + ')</span></b><span>' + fmtChatTime(lg.logged_in_at) + " · " + esc(lg.device || "Unknown device") + "</span></div></div>";
+          }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0;">Abhi tak koi login record nahi hai.</p>')) +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.4rem;">Full Mock Test — Opening Date &amp; Attempts</h4>' +
         '<p class="note" style="margin:0 0 0.8rem;">The Full Mock Test stays closed for students until the opening date you set here. Leave the date empty to keep it closed. Students see "Mock test [date] ko open hoga". Each student may take it up to the max attempts you set (default 1).</p>' +
         '<form id="adminMockForm" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;"><input class="input" id="mockOpenDate" type="date" style="max-width:220px;" value="' + esc(mockSettings.mock_open_date || "") + '" /><label style="font-weight:700; font-size:0.9rem;">Max attempts <select class="input" id="mockMaxAtt" style="max-width:90px; display:inline-block; margin-left:0.3rem;"><option value="1"' + (maxAtt === 1 ? " selected" : "") + '>1</option><option value="2"' + (maxAtt === 2 ? " selected" : "") + '>2</option><option value="3"' + (maxAtt === 3 ? " selected" : "") + '>3</option></select></label><button class="btn gold" type="submit">Save</button><button class="btn ghost" type="button" id="mockClearDate">Clear — Keep Closed</button><span style="color:var(--muted); font-size:0.9rem;">' + (mockSettings.mock_open_date ? "Currently opens on " + fmtDate(mockSettings.mock_open_date) + "." : "Currently closed — no opening date set.") + "</span></form>" +
@@ -2331,10 +2337,10 @@
         (chatMutes.length ? '<div style="margin-top:0.8rem;">' + chatMutes.map(function (mu) {
           return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(mu.username) + '</b><span>Muted until ' + new Date(mu.muted_until).toLocaleString() + (mu.reason ? " · " + esc(mu.reason) : "") + "</span></div>" + '<button class="btn small ghost" data-chat-unmute="' + mu.student_id + '">Unmute</button></div>';
         }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0.8rem 0 0;">Koi student mute nahi hai.</p>') +
-        '<div class="row-head" style="margin-top:1rem;"><h4 style="margin:0;">Recent chat messages</h4></div>' +
-        (chatRecent.length ? '<div style="margin-top:0.8rem;">' + chatRecent.map(function (cm) {
-          return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(cm.display_id) + '</b><span>' + (cm.deleted_at ? "Deleted · " : "") + fmtChatTime(cm.created_at) + " · " + esc(chatReplyPreview(cm)) + "</span></div>" + (cm.deleted_at ? "" : '<button class="btn small ghost" data-chat-del="' + cm.id + '">Delete</button>') + "</div>";
-        }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0.8rem 0 0;">Chat mein abhi koi message nahi hai.</p>') + "</div>" +
+        adminCollapseHTML("Recent chat messages", chatRecent.length + " messages · admin only",
+          (chatRecent.length ? '<div>' + chatRecent.map(function (cm) {
+            return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(cm.display_id) + '</b><span>' + (cm.deleted_at ? "Deleted · " : "") + fmtChatTime(cm.created_at) + " · " + esc(chatReplyPreview(cm)) + "</span></div>" + (cm.deleted_at ? "" : '<button class="btn small ghost" data-chat-del="' + cm.id + '">Delete</button>') + "</div>";
+          }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0;">Chat mein abhi koi message nahi hai.</p>')) + "</div>" +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><div class="row-head"><h4 style="margin:0;">Subject Mock Tests</h4><button class="btn small gold" id="exportSubMocksCsv">Download CSV</button></div>' +
         '<p class="note" style="margin:0.8rem 0;">Create a mock test for one subject. Questions come from that subject\'s question bank. Leave the date empty to open it at once; choose students or leave it on "All students".</p>' +
         '<form id="adminSubMockForm" class="form-grid"><input class="input" id="smTitle" placeholder="Mock title * (e.g. English Mock Test 1)" required /><select class="input" id="smSubject">' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><input class="input" id="smCount" type="number" min="1" max="200" value="10" placeholder="Question count" /><input class="input" id="smDate" type="date" /><select class="input" id="smMaxAtt"><option value="1">Max attempts: 1</option><option value="2">Max attempts: 2</option><option value="3">Max attempts: 3</option></select><select class="input" id="smAssign" multiple size="3" title="Hold Ctrl to select more than one — empty means all students">' + students.filter(function (s) { return s.role !== "admin"; }).map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + " (" + esc(s.username) + ")</option>"; }).join("") + '</select><button class="btn gold" type="submit">Create Subject Mock</button></form>' +
@@ -2352,10 +2358,13 @@
         '<label class="note" style="grid-column:1/-1;">Payment screenshot (image, under 3 MB)<br /><input class="input" id="admShot" type="file" accept="image/*" style="margin-top:0.3rem;" /></label>' +
         '<button class="btn gold" type="submit">Add Student</button></form>' +
         '<p class="note">New accounts are created Active. The student can log in from any device with the username/email and password you set — the account lives in the database, not on one phone.</p></div>' +
-        '<div class="card" style="margin-bottom:1rem;"><div class="row-head"><h4>Students</h4><button class="btn small gold" id="exportStudentsCsv">Download CSV</button></div><div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Username / Email</th><th style="text-align:left;">Password</th><th style="text-align:left;">Course</th><th style="text-align:left;">Notes</th><th style="text-align:left;">Fee</th><th style="text-align:left;">Screenshot</th><th>Status</th><th style="text-align:right;">Actions</th></tr>' +
+        adminCollapseHTML("Students", students.length + " accounts · admin only",
+          '<div class="row-head"><h4 style="margin:0;">Student List</h4><button class="btn small gold" id="exportStudentsCsv">Download CSV</button></div>' +
+          '<input class="input admin-search" id="adminStudentSearch" type="search" placeholder="Search student by name, username or email…" style="margin:0.8rem 0;" />' +
+          '<div class="table-wrap"><table class="sched-table"><thead><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Username / Email</th><th style="text-align:left;">Password</th><th style="text-align:left;">Course</th><th style="text-align:left;">Notes</th><th style="text-align:left;">Fee</th><th style="text-align:left;">Screenshot</th><th>Status</th><th style="text-align:right;">Actions</th></tr></thead><tbody id="adminStudentsBody">' +
         students.map(function (s) {
-          return "<tr><td><b>" + esc(s.name) + "</b>" + (s.whatsapp ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.whatsapp) + "</span>" : "") + "</td><td>" + esc(s.username) + "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.email || "—") + "</span></td><td data-pw-cell=\"" + s.id + "\">" + (s.password_plain ? '<span data-pw-text="' + s.id + '">••••••</span> <button class="btn small ghost" type="button" data-pw-eye="' + s.id + '" data-pw="' + esc(s.password_plain) + '" aria-label="Show password">👁</button>' : "—") + "</td><td>" + esc(s.course || "asf") + "</td><td>" + esc(s.notes || "—") + "</td><td>" + (s.fee != null ? "Rs " + s.fee : "—") + (s.payment_method ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.payment_method) + "</span>" : "") + "</td><td>" + (s.screenshot_url ? '<a href="' + esc(s.screenshot_url) + '" target="_blank" rel="noopener"><img src="' + esc(s.screenshot_url) + '" alt="Payment screenshot" style="width:44px; height:44px; object-fit:cover; border-radius:6px; border:1px solid var(--line); vertical-align:middle;" /></a>' : "—") + '</td><td><label class="switch"><input type="checkbox" data-student-switch="' + s.id + '"' + (s.status === "Active" ? " checked" : "") + (s.role === "admin" ? " disabled" : "") + ' /><i></i></label><br><span class="chip' + (s.status === "Active" ? " gold" : "") + '">' + esc(s.status) + '</span></td><td style="text-align:right;"><button class="btn small ghost" data-pw-change="' + s.id + '" data-name="' + esc(s.name) + '">Change password</button>' + (s.role === "admin" ? ' <span style="color:var(--muted); font-size:0.85rem;">Admin</span>' : ' <button class="btn small ghost" data-del-student="' + s.id + '" data-name="' + esc(s.name) + '">Delete</button>') + "</td></tr>";
-        }).join("") + "</table></div></div>" +
+          return '<tr data-student-search="' + esc((s.name + " " + s.username + " " + (s.email || "")).toLowerCase()) + '"><td><b>' + esc(s.name) + "</b>" + (s.whatsapp ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.whatsapp) + "</span>" : "") + "</td><td>" + esc(s.username) + "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.email || "—") + "</span></td><td data-pw-cell=\"" + s.id + "\">" + (s.password_plain ? '<span data-pw-text="' + s.id + '">••••••</span> <button class="btn small ghost" type="button" data-pw-eye="' + s.id + '" data-pw="' + esc(s.password_plain) + '" aria-label="Show password">👁</button>' : "—") + "</td><td>" + esc(s.course || "asf") + "</td><td>" + esc(s.notes || "—") + "</td><td>" + (s.fee != null ? "Rs " + s.fee : "—") + (s.payment_method ? "<br><span style='color:var(--muted); font-size:0.85rem;'>" + esc(s.payment_method) + "</span>" : "") + "</td><td>" + (s.screenshot_url ? '<a href="' + esc(s.screenshot_url) + '" target="_blank" rel="noopener"><img src="' + esc(s.screenshot_url) + '" alt="Payment screenshot" style="width:44px; height:44px; object-fit:cover; border-radius:6px; border:1px solid var(--line); vertical-align:middle;" /></a>' : "—") + '</td><td><label class="switch"><input type="checkbox" data-student-switch="' + s.id + '"' + (s.status === "Active" ? " checked" : "") + (s.role === "admin" ? " disabled" : "") + ' /><i></i></label><br><span class="chip' + (s.status === "Active" ? " gold" : "") + '">' + esc(s.status) + '</span></td><td style="text-align:right;"><button class="btn small ghost" data-pw-change="' + s.id + '" data-name="' + esc(s.name) + '">Change password</button>' + (s.role === "admin" ? ' <span style="color:var(--muted); font-size:0.85rem;">Admin</span>' : ' <button class="btn small ghost" data-del-student="' + s.id + '" data-name="' + esc(s.name) + '">Delete</button>') + "</td></tr>";
+        }).join("") + "</tbody></table></div>") +
         '<div class="card" style="margin-bottom:1rem; padding:1.2rem 1.3rem;"><h4 style="margin:0 0 0.8rem;">Add Assignment</h4>' +
         '<form id="adminAssignForm" class="form-grid"><input class="input" id="asgTitle" placeholder="Assignment title *" required /><select class="input" id="asgSubject"><option value="">General</option>' + orderedSubjects(subjects).map(function (s) { return '<option value="' + s.id + '">' + s.name + "</option>"; }).join("") + '</select><label class="note">Start date<br /><input class="input" id="asgStart" type="date" style="margin-top:0.3rem;" /></label><label class="note">Due date<br /><input class="input" id="asgDue" type="date" style="margin-top:0.3rem;" /></label><input class="input" id="asgFile" placeholder="File link (Drive link, optional)" /><input class="input" id="asgDetail" placeholder="Details (optional)" /><label class="note" style="grid-column:1/-1;">Upload a file from this device (PDF/image, under 3 MB) — or paste a link above; either one is fine<br /><input class="input" id="asgUpload" type="file" accept=".pdf,image/*" style="margin-top:0.3rem;" /></label><button class="btn gold" type="submit">Add Assignment</button></form>' +
         '<div class="row-head" style="margin-top:1rem;"><h4 style="margin:0;">Assignments</h4><button class="btn small gold" id="exportAssignmentsCsv">Download CSV</button></div>' +
@@ -2381,10 +2390,16 @@
           var s = getSubject(h.subject_id);
           return '<div class="quiz-row card" style="margin-bottom:0.5rem;"><div style="flex:1; min-width:200px;"><b>' + esc(h.title) + '</b><span>' + esc(s ? s.name : h.subject_id) + (h.file_url ? (h.file_url.indexOf("data:") === 0 ? " · Uploaded file" : ' · <a href="' + esc(h.file_url) + '" target="_blank" rel="noopener">Open file</a>') : "") + "</span></div>" + '<button class="btn small ghost" data-del-handout="' + h.id + '" data-title="' + esc(h.title) + '">Delete</button></div>';
         }).join("") + "</div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0.8rem 0 0;">No admin handouts yet.</p>') + "</div>" +
-        '<div class="card"><div class="row-head"><h4>Results</h4><button class="btn small gold" id="exportResultsCsv">Download CSV</button></div><div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Test</th><th>Score</th><th>Date</th></tr>' +
-        (results.slice(0, 50).map(function (r) {
-          return "<tr><td><b>" + esc(r.student_name || r.username || "") + "</b></td><td>" + esc(r.test || r.title) + "</td><td><b>" + r.score + "/" + r.total + "</b></td><td>" + new Date(r.taken_at).toLocaleDateString() + "</td></tr>";
-        }).join("") || '<tr><td colspan="4" style="color:var(--muted);">No results yet.</td></tr>') + "</table></div></div>";
+        adminCollapseHTML("Results", results.length + " results · admin only",
+          '<div class="row-head"><h4 style="margin:0;">All Results</h4><button class="btn small gold" id="exportResultsCsv">Download CSV</button></div>' +
+          '<input class="input admin-search" id="adminResultSearch" type="search" placeholder="Search by student name, username or test…" style="margin:0.8rem 0;" />' +
+          '<div class="table-wrap"><table class="sched-table"><thead><tr><th style="text-align:left;">Student</th><th style="text-align:left;">Username</th><th style="text-align:left;">Test</th><th>Marks</th><th>Percentage</th><th>Grade</th><th>Date</th></tr></thead><tbody id="adminResultsBody">' +
+          (results.map(function (r) {
+            var pct = r.total ? Math.round((r.score / r.total) * 100) : 0;
+            var searchText = ((r.student_name || "") + " " + (r.username || "") + " " + resultDisplayTitle(r)).toLowerCase();
+            return '<tr data-result-search="' + esc(searchText) + '"><td><b>' + esc(r.student_name || "") + '</b></td><td>' + esc(r.username || "") + '</td><td>' + esc(resultDisplayTitle(r)) + '</td><td><b>' + r.score + "/" + r.total + '</b></td><td>' + pct + '%</td><td><b>' + gradeFor(pct) + '</b></td><td>' + new Date(r.taken_at).toLocaleDateString() + "</td></tr>";
+          }).join("") || '<tr><td colspan="7" style="color:var(--muted);">No results yet.</td></tr>') +
+          '</tbody></table></div><p class="note" id="adminResultSearchEmpty" style="display:none; margin:0.8rem 0 0;">No matching result.</p>');
       content.innerHTML = html;
       bindBackBar();
       clearAddStudentForm();
@@ -2441,7 +2456,26 @@
         downloadCsv("students.csv", [["Name", "Username", "Email", "Password", "Course", "Status", "WhatsApp", "Notes", "Fee", "Payment Method", "Screenshot", "Joined"]].concat(students.map(function (s) { return [s.name, s.username, s.email || "", s.password_plain || "", s.course || "", s.status, s.whatsapp || "", s.notes || "", s.fee != null ? s.fee : "", s.payment_method || "", s.screenshot_url ? "Yes" : "No", s.created_at || ""]; })));
       });
       $("exportResultsCsv").addEventListener("click", function () {
-        downloadCsv("results.csv", [["Student", "Username", "Test", "Score", "Total", "Date"]].concat(results.map(function (r) { return [r.student_name || "", r.username || "", r.test || r.title, r.score, r.total, r.taken_at || ""]; })));
+        downloadCsv("results.csv", [["Student", "Username", "Test", "Score", "Total", "Date"]].concat(results.map(function (r) { return [r.student_name || "", r.username || "", resultDisplayTitle(r), r.score, r.total, r.taken_at || ""]; })));
+      });
+      var studentSearch = $("adminStudentSearch");
+      if (studentSearch) studentSearch.addEventListener("input", function () {
+        var q = studentSearch.value.trim().toLowerCase();
+        content.querySelectorAll("[data-student-search]").forEach(function (row) {
+          row.style.display = !q || row.getAttribute("data-student-search").indexOf(q) >= 0 ? "" : "none";
+        });
+      });
+      var resultSearch = $("adminResultSearch");
+      if (resultSearch) resultSearch.addEventListener("input", function () {
+        var q = resultSearch.value.trim().toLowerCase();
+        var visible = 0;
+        content.querySelectorAll("[data-result-search]").forEach(function (row) {
+          var show = !q || row.getAttribute("data-result-search").indexOf(q) >= 0;
+          row.style.display = show ? "" : "none";
+          if (show) visible++;
+        });
+        var empty = $("adminResultSearchEmpty");
+        if (empty) empty.style.display = visible ? "none" : "block";
       });
       $("exportSubMocksCsv").addEventListener("click", function () {
         downloadCsv("subject-mocks.csv", [["Title", "Subject", "Questions", "Max attempts", "Open date", "Assigned", "Attempted"]].concat(subjectMocks.map(function (m) { var s = getSubject(m.subject_id); var names = !(m.assigned_to && m.assigned_to.length) ? "All students" : m.assigned_to.map(function (id) { var st = students.filter(function (x) { return x.id === id; })[0]; return st ? st.name : id; }).join("; "); return [m.title, s ? s.name : m.subject_id, m.question_count, m.max_attempts, m.open_date || "", names, m.students_attempted || 0]; })));
