@@ -420,6 +420,17 @@ app.get("/api/subjects", authRequired, async (req, res) => {
   res.json(rows);
 });
 
+// Handout notes must never expose internal source/file references
+// (e.g. "see seed/mcqs/english-lecture-01-quiz.json") to students.
+// Keep the useful part only: "Quiz for this lecture: 10 MCQs."
+function cleanNoteText(text) {
+  return String(text || "")
+    .replace(/Handout source:[^.]*\.\s*/gi, "")
+    .replace(/\s*\(see\s+seed\/[^)]+\)/gi, "")
+    .replace(/\s*see\s+`?seed\/[^\s.`]+`?\.?/gi, "")
+    .trim();
+}
+
 app.get("/api/subjects/:id", authRequired, async (req, res) => {
   const { rows } = await db.query("SELECT * FROM subjects WHERE id = $1", [req.params.id]);
   if (!rows.length) return res.status(404).json({ error: "Subject not found." });
@@ -462,7 +473,7 @@ app.get("/api/subjects/:id", authRequired, async (req, res) => {
   });
   notes.rows.forEach((n) => {
     if (byTopic[n.topic_id]) {
-      byTopic[n.topic_id].notes.push({ idx: n.idx, text_en: n.text_en, text_ru: n.text_ru });
+      byTopic[n.topic_id].notes.push({ idx: n.idx, text_en: cleanNoteText(n.text_en), text_ru: n.text_ru });
     }
   });
   counts.rows.forEach((c) => {
