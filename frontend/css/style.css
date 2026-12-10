@@ -346,6 +346,30 @@
       .yt-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
       .yt-meta { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; margin-top: 0.55rem; }
       .yt-meta > span { font-size: 0.82rem; color: var(--muted); }
+      /* Protected YouTube player: YouTube's own controls/links are off and
+         a transparent shield covers the whole frame, so title, channel,
+         share/copy-link and "Watch on YouTube" can never be clicked.
+         Only the LMS controls below the shield work. */
+      .yt-protected { position: absolute; inset: 0; background: #000; overflow: hidden; user-select: none; -webkit-user-select: none; }
+      .yt-protected .yt-api, .yt-protected iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+      .yt-shield { position: absolute; inset: 0; z-index: 3; background: transparent; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+      .yt-watermark-big { position: absolute; z-index: 4; left: 50%; top: 46%; transform: translate(-50%,-50%); color: rgba(255,255,255,0.16); font-weight: 800; font-size: clamp(1.4rem, 6vw, 3rem); letter-spacing: 0.04em; pointer-events: none; white-space: nowrap; animation: yt-wm-drift 16s ease-in-out infinite alternate; }
+      .yt-watermark-pill { position: absolute; z-index: 5; left: 4%; top: 8%; color: rgba(255,255,255,0.92); background: rgba(0,0,0,0.42); border: 1px solid rgba(255,255,255,0.35); border-radius: 999px; padding: 0.18rem 0.65rem; font-size: 0.78rem; font-weight: 700; pointer-events: none; white-space: nowrap; animation: yt-wm-move 22s ease-in-out infinite; }
+      @keyframes yt-wm-drift { from { transform: translate(-58%,-62%); } to { transform: translate(-42%,-34%); } }
+      @keyframes yt-wm-move {
+        0% { left: 4%; top: 8%; } 20% { left: 62%; top: 12%; }
+        40% { left: 70%; top: 58%; } 60% { left: 10%; top: 66%; }
+        80% { left: 38%; top: 30%; } 100% { left: 4%; top: 8%; }
+      }
+      .yt-center-play { position: absolute; z-index: 6; left: 50%; top: 46%; transform: translate(-50%,-50%); width: 68px; height: 68px; border-radius: 50%; background: rgba(10,53,36,0.88); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 1.7rem; pointer-events: none; box-shadow: 0 8px 28px rgba(0,0,0,0.45); }
+      .yt-center-play.hidden { display: none; }
+      .yt-controls { position: absolute; z-index: 7; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 0.55rem; padding: 0.55rem 0.7rem calc(0.55rem + env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgba(0,0,0,0.88) 38%); color: #fff; }
+      .yt-controls button { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35); background: rgba(255,255,255,0.14); color: #fff; cursor: pointer; font-size: 1rem; }
+      .yt-controls input[type="range"] { accent-color: #d4af37; cursor: pointer; }
+      .yt-seek { flex: 1; min-width: 60px; }
+      .yt-volume { width: 74px; flex: none; }
+      .yt-time { flex: none; font-size: 0.78rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      @media (max-width: 560px) { .yt-volume { display: none; } .yt-time { font-size: 0.72rem; } .yt-controls { gap: 0.4rem; padding-left: 0.5rem; padding-right: 0.5rem; } }
       .topic-date { margin: 0 0 0.7rem; font-size: 0.86rem; font-weight: 700; color: var(--ink); }
       .lec-row { padding: 0; margin-bottom: 0.85rem; overflow: hidden; }
       .lec-open { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; width: 100%; background: none; border: 0; cursor: pointer; text-align: left; padding: 1rem 1.15rem 0.85rem; color: inherit; font: inherit; }
