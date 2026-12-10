@@ -769,8 +769,8 @@
         if (t.topic_date) html += '<p class="topic-date">Scheduled: ' + dispDate(t.topic_date) + "</p>";
         t.lectures.forEach(function (lec, li) {
           if (lec.youtube_id) {
-            html += '<div class="yt-box"><div class="yt-frame"><iframe src="https://www.youtube-nocookie.com/embed/' + lec.youtube_id + '" title="' + esc(lec.title) + '" loading="lazy" allow="accelerometer; autoplay; encrypted-media; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>' +
-              '<div class="yt-meta"><b style="font-size:0.95rem;">Lecture ' + (li + 1) + ": " + esc(lec.title) + '</b><span>Duration ' + lec.duration + '</span><a class="btn small gold" href="https://www.youtube.com/watch?v=' + lec.youtube_id + '" target="_blank" rel="noopener">Watch on YouTube</a><span>Video by Educate Pakistan with Muhammad Nasir</span><button class="btn small ghost" data-lecquiz="' + i + ":" + li + '" data-qfrom="lectures">Quiz</button></div></div>';
+            html += '<div class="yt-box"><div class="yt-frame"><div class="yt-protected" data-yt-protected="' + esc(lec.youtube_id) + '" data-yt-title="' + esc(lec.title) + '"></div></div>' +
+              '<div class="yt-meta"><b style="font-size:0.95rem;">Lecture ' + (li + 1) + ": " + esc(lec.title) + '</b><span>Duration ' + lec.duration + '</span><span>Video by Educate Pakistan with Muhammad Nasir</span><button class="btn small ghost" data-lecquiz="' + i + ":" + li + '" data-qfrom="lectures">Quiz</button></div></div>';
           } else if (lec.drive_link || lec.wistia_link) {
             // Dual-link lecture (Drive + Wistia) — plays inside the LMS
             // with automatic Wistia fallback when Drive is slow.
@@ -789,7 +789,11 @@
       });
       html += "</div>";
 
+      destroyProtectedPlayers();
       content.innerHTML = html;
+      content.querySelectorAll("[data-yt-protected]").forEach(function (el) {
+        initProtectedYouTube(el, el.getAttribute("data-yt-protected"), el.getAttribute("data-yt-title"));
+      });
       content.querySelectorAll("[data-tab]").forEach(function (tb) {
         tb.addEventListener("click", function () { subjectTab = tb.getAttribute("data-tab"); renderSubject(s.id); });
       });
@@ -870,6 +874,151 @@
       .catch(function (err) { toast(err.message); });
   }
 
+  /* ---------- Protected YouTube player ----------
+     YouTube lectures (ASF Act) play only inside the LMS:
+     - YouTube's own controls are OFF (controls:0, fs:0, disablekb:1), so
+       there is no title/channel/share/"Watch on YouTube" link to click,
+       no fullscreen/PiP escape and no download button.
+     - A transparent shield covers the whole frame; clicking it only
+       toggles play/pause through the LMS controls.
+     - Right-click is blocked on the player.
+     - A moving watermark with the logged-in username (never an email)
+       traces screen recordings back to the student.
+     This is a deterrent + leak-tracing layer, not DRM: a screen
+     recording cannot be stopped by any website. */
+  var ytApiPromise = null;
+  var protectedPlayers = [];
+  function loadYouTubeApi() {
+    if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+    if (ytApiPromise) return ytApiPromise;
+    ytApiPromise = new Promise(function (resolve, reject) {
+      var prev = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = function () {
+        if (prev) prev();
+        resolve(window.YT);
+      };
+      var tag = document.createElement("script");
+      tag.src = "https://www.youtube.com/iframe_api";
+      tag.onerror = function () { ytApiPromise = null; reject(new Error("YouTube player could not load.")); };
+      document.head.appendChild(tag);
+      setTimeout(function () {
+        if (!(window.YT && window.YT.Player)) { ytApiPromise = null; reject(new Error("YouTube player could not load.")); }
+      }, 15000);
+    });
+    return ytApiPromise;
+  }
+  function watermarkIdentity() {
+    // Username only — never show the admin's or anyone's email address.
+    return (session && (session.username || session.name)) || "Rozgar Pakistan Update";
+  }
+  function destroyProtectedPlayers() {
+    protectedPlayers.forEach(function (rec) {
+      if (rec.timer) clearInterval(rec.timer);
+      try { if (rec.player && rec.player.destroy) rec.player.destroy(); } catch (e) {}
+    });
+    protectedPlayers = [];
+  }
+  function initProtectedYouTube(container, videoId, title) {
+    if (!container || !videoId) return;
+    var identity = esc(watermarkIdentity());
+    container.innerHTML =
+      '<div class="yt-api"></div>' +
+      '<div class="yt-watermark-big" aria-hidden="true">' + identity + '</div>' +
+      '<div class="yt-watermark-pill" aria-hidden="true">' + identity + '</div>' +
+      '<button type="button" class="yt-shield" aria-label="Play or pause ' + esc(title || "lecture") + '"></button>' +
+      '<div class="yt-center-play" aria-hidden="true">&#9654;</div>' +
+      '<div class="yt-controls">' +
+        '<button type="button" class="yt-play" aria-label="Play or pause">&#9654;</button>' +
+        '<input type="range" class="yt-seek" min="0" max="1000" value="0" aria-label="Seek" />' +
+        '<span class="yt-time">0:00 / 0:00</span>' +
+        '<button type="button" class="yt-mute" aria-label="Mute or unmute">&#128266;</button>' +
+        '<input type="range" class="yt-volume" min="0" max="100" value="100" aria-label="Volume" />' +
+      '</div>';
+    container.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    var rec = { player: null, timer: null, seeking: false, ready: false };
+    protectedPlayers.push(rec);
+    var shield = container.querySelector(".yt-shield");
+    var centerPlay = container.querySelector(".yt-center-play");
+    var playBtn = container.querySelector(".yt-play");
+    var seek = container.querySelector(".yt-seek");
+    var timeEl = container.querySelector(".yt-time");
+    var muteBtn = container.querySelector(".yt-mute");
+    var volume = container.querySelector(".yt-volume");
+    function isPlaying() {
+      return rec.ready && rec.player.getPlayerState && rec.player.getPlayerState() === 1;
+    }
+    function toggle() {
+      if (!rec.ready) return;
+      if (isPlaying()) rec.player.pauseVideo(); else rec.player.playVideo();
+    }
+    shield.addEventListener("click", toggle);
+    playBtn.addEventListener("click", function (e) { e.stopPropagation(); toggle(); });
+    muteBtn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (!rec.ready) return;
+      if (rec.player.isMuted()) { rec.player.unMute(); muteBtn.innerHTML = "&#128266;"; }
+      else { rec.player.mute(); muteBtn.innerHTML = "&#128263;"; }
+    });
+    volume.addEventListener("input", function () {
+      if (!rec.ready) return;
+      rec.player.setVolume(+volume.value);
+      if (+volume.value > 0 && rec.player.isMuted()) { rec.player.unMute(); muteBtn.innerHTML = "&#128266;"; }
+    });
+    seek.addEventListener("pointerdown", function () { rec.seeking = true; });
+    seek.addEventListener("input", function () {
+      rec.seeking = true;
+      if (rec.ready && rec.player.getDuration) {
+        var d = rec.player.getDuration() || 0;
+        timeEl.textContent = fmtTime(d * (+seek.value) / 1000) + " / " + fmtTime(d);
+      }
+    });
+    seek.addEventListener("change", function () {
+      if (rec.ready && rec.player.getDuration) {
+        rec.player.seekTo((rec.player.getDuration() || 0) * (+seek.value) / 1000, true);
+      }
+      rec.seeking = false;
+    });
+    container.querySelector(".yt-controls").addEventListener("click", function (e) { e.stopPropagation(); });
+    loadYouTubeApi().then(function (YT) {
+      if (!document.body.contains(container)) return;
+      rec.player = new YT.Player(container.querySelector(".yt-api"), {
+        host: "https://www.youtube-nocookie.com",
+        videoId: videoId,
+        playerVars: {
+          controls: 0, rel: 0, modestbranding: 1, playsinline: 1,
+          fs: 0, disablekb: 1, iv_load_policy: 3, cc_load_policy: 0,
+          enablejsapi: 1, origin: window.location.origin
+        },
+        events: {
+          onReady: function (e) {
+            rec.ready = true;
+            var frame = e.target.getIframe && e.target.getIframe();
+            if (frame) {
+              frame.removeAttribute("allowfullscreen");
+              frame.setAttribute("allow", "autoplay; encrypted-media");
+              frame.setAttribute("title", title || "Lecture");
+            }
+            rec.timer = setInterval(function () {
+              if (!rec.ready || rec.seeking || !rec.player.getDuration) return;
+              var d = rec.player.getDuration() || 0;
+              var t = rec.player.getCurrentTime ? rec.player.getCurrentTime() : 0;
+              if (d > 0) seek.value = Math.round(t / d * 1000);
+              timeEl.textContent = fmtTime(t) + " / " + fmtTime(d);
+            }, 500);
+          },
+          onStateChange: function (e) {
+            var playing = e.data === 1;
+            playBtn.innerHTML = playing ? "&#10074;&#10074;" : "&#9654;";
+            centerPlay.classList.toggle("hidden", playing);
+          }
+        }
+      });
+    }).catch(function () {
+      centerPlay.innerHTML = "!";
+      timeEl.textContent = "Video load nahi hui — internet check karke dobara kholein.";
+    });
+  }
+
   // Video player modal. Lectures that have a YouTube video play INLINE in
   // the LMS (embedded player). Lectures with no video URL yet show a clear
   // message instead of the old "Unlisted on YouTube" dialog.
@@ -887,12 +1036,14 @@
     var dlLink0 = $("modalDownloadLink");
     if (dlLink0) { dlLink0.href = "#"; dlLink0.classList.add("hidden"); }
     if (youtubeId) {
-      player.innerHTML = '<iframe src="https://www.youtube-nocookie.com/embed/' + youtubeId + '?autoplay=1&rel=0" title="' + esc(title) + '" allow="accelerometer; autoplay; encrypted-media; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe>';
-      note.textContent = "Playing inside the LMS. You can also open it on YouTube.";
-      watchLink.textContent = "Watch on YouTube \u2192";
-      watchLink.href = "https://www.youtube.com/watch?v=" + youtubeId;
+      destroyProtectedPlayers();
+      player.innerHTML = '<div class="yt-protected"></div>';
+      initProtectedYouTube(player.querySelector(".yt-protected"), youtubeId, title);
+      note.textContent = "Playing inside the LMS.";
+      watchLink.textContent = "";
+      watchLink.href = "#";
       watchLink.onclick = null;
-      watchLink.classList.remove("hidden");
+      watchLink.classList.add("hidden");
     } else {
       player.innerHTML = '<img src="assets/asf.jpg" alt="" /><div class="center"><div class="big-play">&#9654;</div><b>' + esc(title) + '</b></div>';
       note.textContent = "Is lecture ki video abhi LMS mein add nahi hui. Admin jald add karenge — tab tak handout aur notes se tayyari karein.";
@@ -909,6 +1060,7 @@
   // manually at any time. Playback stays inside the LMS.
   var videoWatchdog = null;
   function openVideoDual(title, lec) {
+    destroyProtectedPlayers();
     var titleEl = $("modalLectureTitle");
     if (titleEl) titleEl.textContent = title;
     var player = document.querySelector("#videoModal .player");
@@ -973,6 +1125,7 @@
   }
   function closeVideo() {
     // Clear the player so an embedded video stops playing.
+    destroyProtectedPlayers();
     if (videoWatchdog) { clearTimeout(videoWatchdog); videoWatchdog = null; }
     var wl = $("modalWatchLink");
     if (wl) wl.onclick = null;
