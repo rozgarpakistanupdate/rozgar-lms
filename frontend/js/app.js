@@ -136,6 +136,9 @@
   // Full lock check for the UI: sequence AND date. (The backend is the
   // authority — this only mirrors what it enforces.)
   function isTopicOpen(s, i) {
+    // Admin previews every topic/lecture (sequence + date bypass) so
+    // new lectures like World Map can be checked before their date.
+    if (session && session.role === "admin") return true;
     return isTopicUnlocked(s.id, i) && !isTopicDateLocked(s, i);
   }
   // Has this topic's lecture quiz been attempted? (Attempts are keyed
