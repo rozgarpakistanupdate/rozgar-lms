@@ -88,11 +88,11 @@
   var navStack = [];
   var quizReturn = null; // where a quiz should return to when left/finished
 
-  // Subject display order everywhere: 1. English, 2. ASF Act,
-  // 3. Pak Study, 4. General Knowledge, 5. Mathematics, 6. Islamiat.
+  // Subject display order everywhere: 1. English, 2. Pak Study,
+  // 3. ASF Act, 4. General Knowledge, 5. Mathematics, 6. Islamiat.
   // (Schedule restructure, Dec 2026 — English first, then ASF Act,
   // then Pak Study.)
-  var SUBJECT_ORDER = ["english", "asf", "pakstudy", "gk", "maths", "islamiat"];
+  var SUBJECT_ORDER = ["english", "pakstudy", "asf", "gk", "maths", "islamiat"];
   function orderedSubjects(list) {
     var order = {};
     SUBJECT_ORDER.forEach(function (id, i) { order[id] = i; });
@@ -290,8 +290,8 @@
     $("userName").textContent = session.name;
     $("userRole").textContent = session.role === "admin" ? "Admin" : "Student";
     $("userAvatar").textContent = (session.name || "S").trim().charAt(0).toUpperCase();
-    if (session.role === "admin") $("navAdmin").classList.remove("hidden");
-    else $("navAdmin").classList.add("hidden");
+    if (session.role === "admin") { $("navAdmin").classList.remove("hidden"); $("navLeaderboard").classList.remove("hidden"); }
+    else { $("navAdmin").classList.add("hidden"); $("navLeaderboard").classList.add("hidden"); }
     // Load only what the dashboard needs first (subjects, courses,
     // announcements, progress) so the app opens fast. Schedule, results and
     // attempts load lazily the first time a view needs them — see
@@ -490,7 +490,6 @@
     // Admin-only views can never render for a non-admin — even from a
     // stale back-stack entry left over from another user's session.
     if ((view === "admin" || view === "leaderboard") && (!session || session.role !== "admin")) view = "dashboard";
-    if (view === "leaderboard") view = "admin";
     // Leaving the chat stops its 5-second refresh.
     if (view !== "chat") stopChatPoll();
     // The quiz is transient: leaving it never pushes it onto the back stack,
@@ -521,6 +520,7 @@
       help: renderHelp,
       contact: renderContact,
       admin: renderAdmin,
+      leaderboard: renderLeaderboard,
     }[view];
     $("pageTitle").textContent = TITLES[view] || "Dashboard";
     if (render) render();
@@ -964,7 +964,7 @@
       rec.player.setVolume(+volume.value);
       if (+volume.value > 0 && rec.player.isMuted()) { rec.player.unMute(); muteBtn.innerHTML = "&#128266;"; }
     });
-    seek.addEventListener("pointerdown", function () { rec.seeking = true; });
+    seek.addEventListener("pointerdown", function () { rec.seeking = true; rec.wasPlaying = isPlaying(); });
     seek.addEventListener("input", function () {
       rec.seeking = true;
       if (rec.ready && rec.player.getDuration) {
@@ -977,6 +977,7 @@
         rec.player.seekTo((rec.player.getDuration() || 0) * (+seek.value) / 1000, true);
       }
       rec.seeking = false;
+      if (rec.wasPlaying && rec.ready) rec.player.playVideo();
     });
     container.querySelector(".yt-controls").addEventListener("click", function (e) { e.stopPropagation(); });
     loadYouTubeApi().then(function (YT) {
@@ -1194,7 +1195,7 @@
     return md >= fromMD || md <= toMD;
   }
   function asfLectureRows(s) {
-    var html = '<p style="color:var(--muted); margin:0 0 1rem; max-width:72ch;">One lecture every day, 14 – 24 December 2026. Click any lecture to watch the video right here inside the LMS. Every lecture also has its own handout and quiz: use the Handout and Lecture Quiz buttons under the lecture, or open the Handouts and Quizzes tabs above. Topics open one by one — complete a topic to unlock the next one.</p>';
+    var html = '<p style="color:var(--muted); margin:0 0 1rem; max-width:72ch;">Three lectures a day, 26 – 29 December 2026. Click any lecture to watch the video right here inside the LMS. Every lecture also has its own handout and quiz: use the Handout and Lecture Quiz buttons under the lecture, or open the Handouts and Quizzes tabs above. Topics open one by one — complete a topic to unlock the next one.</p>';
     s.topics.forEach(function (t, i) {
       var lec = t.lectures[0];
       var done = !!progress[s.id + "-" + i];
@@ -1217,14 +1218,14 @@
   }
   function asfOverviewExtra() {
     // The day plan covers all three subjects — show only the ASF Act
-    // range (14 – 27 December 2026) on this card.
+    // range (26 – 30 December 2026) on this card.
     var rows = (scheduleData.asf_plan || []).filter(function (r) {
-      return mdInRange(dayMD(r.day), "12-14", "12-27");
+      return mdInRange(dayMD(r.day), "12-26", "12-30");
     }).map(function (r) {
       return "<tr><td>" + esc(r.day) + "</td><td><b>" + esc(r.title) + '</b></td><td style="text-align:right;"><span class="chip gold">' + esc(r.detail) + "</span></td></tr>";
     }).join("");
-    return '<div class="card" style="padding:1.25rem 1.3rem; margin-top:1rem;"><h4 style="margin:0 0 0.5rem;">Study Plan — ASF Act (14 – 27 December 2026)</h4>' +
-      '<p style="margin:0 0 0.9rem; color:var(--ink-2);">ASF Act is the second subject of this batch, after English. Watch one lecture every day, read its handout and attempt its quiz. Mock Test 1 is on Sunday 20 December (Lectures 1–6), and Mock Test 2 on Sunday 27 December (the full ASF Act).</p>' +
+    return '<div class="card" style="padding:1.25rem 1.3rem; margin-top:1rem;"><h4 style="margin:0 0 0.5rem;">Study Plan — ASF Act (26 – 30 December 2026)</h4>' +
+      '<p style="margin:0 0 0.9rem; color:var(--ink-2);">ASF Act starts after English and Pak Study. Watch three lectures a day (26–28 December), then the full 100-MCQs video on 29 December. Mock Test 1 opens on 28 December (Lectures 1–6), and Mock Test 2 on 30 December (the full ASF Act).</p>' +
       '<div class="table-wrap"><table class="sched-table">' + rows + "</table></div></div>";
   }
   function asfQuizRows(s) {
@@ -1246,8 +1247,8 @@
       return null;
     }
     var m1 = asfMockLocked(1), m2 = asfMockLocked(2);
-    html += '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>ASF Act — Mock Test 1</b><span>Sunday 20 Dec 2026 · Lectures 1–6 · 50 MCQs · 50 marks' + (m1 !== null ? " · &#128274; Pehle Lecture " + (m1 + 1) + " complete karo" : "") + '</span></div>' + (m1 !== null ? '<button class="btn small" disabled>Locked</button>' : '<button class="btn small gold" data-asfmock="1">Start Mock Test 1</button>') + '</div>';
-    html += '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>ASF Act — Mock Test 2</b><span>Sunday 27 Dec 2026 · Full ASF Act · 50 MCQs · 50 marks' + (m2 !== null ? " · &#128274; Pehle Lecture " + (m2 + 1) + " complete karo" : "") + '</span></div>' + (m2 !== null ? '<button class="btn small" disabled>Locked</button>' : '<button class="btn small gold" data-asfmock="2">Start Mock Test 2</button>') + '</div>';
+    html += '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>ASF Act — Mock Test 1</b><span>Opens 28 Dec 2026 · Lectures 1–6 · 50 MCQs · 50 marks' + (m1 !== null ? " · &#128274; Pehle Lecture " + (m1 + 1) + " complete karo" : "") + '</span></div>' + (m1 !== null ? '<button class="btn small" disabled>Locked</button>' : '<button class="btn small gold" data-asfmock="1">Start Mock Test 1</button>') + '</div>';
+    html += '<div class="card quiz-row" style="border-color:var(--gold);"><div style="flex:1; min-width:200px;"><b>ASF Act — Mock Test 2</b><span>Opens 30 Dec 2026 · Full ASF Act · 50 MCQs · 50 marks' + (m2 !== null ? " · &#128274; Pehle Lecture " + (m2 + 1) + " complete karo" : "") + '</span></div>' + (m2 !== null ? '<button class="btn small" disabled>Locked</button>' : '<button class="btn small gold" data-asfmock="2">Start Mock Test 2</button>') + '</div>';
     return html;
   }
   function completeHandoutRow(s) {
@@ -1371,9 +1372,9 @@
     }
     var html = backBarHTML() + '<div class="card" style="display:flex; align-items:center; gap:1.1rem; flex-wrap:wrap; padding:1.15rem 1.3rem; margin-bottom:1.1rem; background:linear-gradient(120deg, var(--green-50), var(--surface) 60%);">' +
       '<img src="assets/logo.png" alt="Rozgar Pakistan Update logo" width="64" height="64" style="border-radius:50%;" />' +
-      '<div style="flex:1; min-width:230px;"><h3 style="margin:0 0 0.2rem; font-size:1.3rem;">Lecture Schedule</h3><p style="margin:0; color:var(--muted); max-width:66ch;">English is completed first, from 7 to 13 December 2026, then ASF Act from 14 to 27 December, then Pak Study from 28 December to 4 January 2027: one lecture every day, and a mock test of the subject at the end of each part.</p></div>' +
+      '<div style="flex:1; min-width:230px;"><h3 style="margin:0 0 0.2rem; font-size:1.3rem;">Lecture Schedule</h3><p style="margin:0; color:var(--muted); max-width:66ch;">English first (7–13 December, mock on 13th), then Pak Study (14–21 December including the World Map lecture, mock on 22nd), two days off, English + Pak Study combined mock on 25 December, then ASF Act (26–29 December, three lectures a day).</p></div>' +
       '<span class="chip gold">Starts Monday, 7 December 2026</span></div>' +
-      '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:1.1rem;"><span class="chip gold">English first — 7 to 13 Dec</span><span class="chip">Then ASF Act 14–27 Dec, Pak Study 28 Dec–4 Jan</span><span class="chip gold">Sunday mock tests</span></div>';
+      '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:1.1rem;"><span class="chip gold">English 7–13 Dec</span><span class="chip">Pak Study 14–22 Dec</span><span class="chip gold">Combined mock 25 Dec</span><span class="chip">ASF Act 26–30 Dec</span></div>';
     // The day plan covers all three subjects — one card per subject,
     // split by date range.
     function planCard(chip, title, sub, from, to) {
@@ -1385,51 +1386,9 @@
       if (!rows) return "";
       return '<div class="card" style="margin-bottom:1rem; overflow:hidden;"><div class="week-head dark"><span class="chip gold">' + chip + '</span><div style="flex:1;"><h4>' + title + "</h4><p>" + sub + '</p></div></div><div class="table-wrap"><table class="sched-table">' + rows + "</table></div></div>";
     }
-    html += planCard("Week 1", "English — 7 – 13 December 2026", "6 lectures + Sunday mock test · Videos: Rozgar Pakistan Update", "2026-12-07", "2026-12-13");
-    html += planCard("Weeks 2–3", "ASF Act — 14 – 27 December 2026", "9 lectures + 100 MCQs full video + revision + 2 Sunday mock tests · Videos: Educate Pakistan with Muhammad Nasir", "2026-12-14", "2026-12-27");
-    html += planCard("Week 4", "Pak Study — 28 December 2026 – 4 January 2027", "7 lectures + Monday mock test · Videos: Rozgar Pakistan Update", "2026-12-28", "2027-01-04");
-    (scheduleData.weeks || []).forEach(function (w, wi) {
-      var s = getSubject(w.subject_id);
-      if (!s) return;
-      var days = w.days || [];
-      var subj = subjectCache[w.subject_id];
-      var topics = subj ? subj.topics : s.topics || [];
-      // Match each day to the topic whose open date is that day (ISO
-      // topic_date after the migration). Days with no lecture (revision /
-      // preparation) show the day-plan row instead. This is what makes
-      // Week 3 show Lectures 7–9 + the video + revision days, not
-      // Lectures 1–6 again.
-      function topicForMD(md) {
-        for (var i = 0; i < topics.length; i++) {
-          if (topicMD({ topics: topics }, i) === md) return { t: topics[i], ti: i };
-        }
-        return null;
-      }
-      function planForMD(md) {
-        var plan = scheduleData.asf_plan || [];
-        for (var i = 0; i < plan.length; i++) {
-          if (dayMD(plan[i].day) === md) return plan[i];
-        }
-        return null;
-      }
-      var lecN = 0, prepN = 0;
-      var rows = days.map(function (day) {
-        var md = dayMD(day[0] + " " + day[1]);
-        var m = md ? topicForMD(md) : null;
-        if (m) {
-          lecN++;
-          var done = !!progress[s.id + "-" + m.ti];
-          return "<tr><td>" + esc(day[0] + " " + day[1]) + "</td><td><b>Lecture " + (m.ti + 1) + ": " + esc(m.t.title) + "</b> — " + m.t.lectures.map(function (l) { return esc(l.title); }).join(" · ") + '</td><td style="text-align:right;">' + (done ? '<span class="chip">Complete ✓</span>' : '<span class="chip gold">Scheduled</span>') + "</td></tr>";
-        }
-        prepN++;
-        var pr = md ? planForMD(md) : null;
-        return "<tr><td>" + esc(day[0] + " " + day[1]) + "</td><td><b>" + esc(pr ? pr.title : "Revision day") + "</b>" + (pr && pr.detail ? " — " + esc(pr.detail) : "") + '</td><td style="text-align:right;"><span class="chip gold">Revision</span></td></tr>';
-      }).join("");
-      var sub = lecN + " lecture" + (lecN === 1 ? "" : "s") + " this week" + (prepN ? " + " + prepN + " revision day" + (prepN === 1 ? "" : "s") : "") + " + Sunday mock test";
-      html += '<div class="card" style="margin-bottom:1rem; overflow:hidden;"><div class="week-head dark"><span class="chip gold">' + esc(w.week) + '</span><div style="flex:1;"><h4>' + s.name + " — " + esc(w.dates) + "</h4><p>" + sub + '</p></div></div><div class="table-wrap"><table class="sched-table">' + rows +
-        '<tr><td>' + esc(w.sunday || "") + "</td><td><b>" + s.name + ' Mock Test</b> — weekly test of this subject</td><td style="text-align:right;"><span class="chip">Test</span></td></tr>' +
-        "</table></div></div>";
-    });
+    html += planCard("Part 1", "English — 7 – 13 December 2026", "6 lectures + mock test on 13 December · Videos: Rozgar Pakistan Update", "2026-12-07", "2026-12-13");
+    html += planCard("Part 2", "Pak Study — 14 – 25 December 2026", "7 lectures + World Map lecture · mock 22 December · 23–24 Dec off · English + Pak Study combined mock 25 December", "2026-12-14", "2026-12-25");
+    html += planCard("Part 3", "ASF Act — 26 – 30 December 2026", "3 lectures a day (26–28 Dec) + 100 MCQs full video 29 Dec + Mock Test 2 on 30 Dec · Videos: Educate Pakistan with Muhammad Nasir", "2026-12-26", "2026-12-30");
     html += '<div class="card" style="padding:1.1rem 1.25rem;"><b>After all subjects:</b> <span style="color:var(--muted);">Full revision of all subjects and full mock tests (50 MCQs, 30 minutes) until the ASF test.</span></div>';
     $("content").innerHTML = html;
     bindBackBar();
@@ -2431,12 +2390,33 @@
     var pm = $("admPayMethod");
     if (pm) pm.value = "";
   }
+  // Leaderboard is its own tab, admin only: students never see the tab,
+  // the view redirects them to the dashboard, and /api/leaderboard
+  // itself requires admin on the backend.
+  function renderLeaderboard() {
+    if (!session || session.role !== "admin") { showView("dashboard"); return; }
+    var content = $("content");
+    content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading leaderboard…</p></div>';
+    bindBackBar();
+    apiOrNull("/api/leaderboard").then(function (rows) {
+      rows = rows || [];
+      var html = backBarHTML() + '<div class="section-title"><h3>Leaderboard</h3><span class="chip">' + rows.length + ' students · admin only</span></div>' +
+        '<div class="card" style="padding:1.2rem 1.3rem;"><p class="note" style="margin:0 0 0.8rem;">Students cannot see this. All quiz/mock marks of each student are combined into one row, so 5-MCQ and 10-MCQ quizzes do not rank separately.</p>' +
+        (rows.length ? '<div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Rank</th><th style="text-align:left;">Student</th><th style="text-align:left;">Username</th><th>Tests</th><th>Total Marks</th><th>Percentage</th><th>Grade</th></tr>' +
+          rows.map(function (r) {
+            var pct = Number(r.percentage) || 0;
+            return '<tr><td><b>#' + r.rank + '</b></td><td><b>' + esc(r.student_name || "") + '</b></td><td>' + esc(r.username || "") + '</td><td>' + r.tests_taken + '</td><td><b>' + r.score + "/" + r.total + '</b></td><td>' + pct + '%</td><td><b>' + gradeFor(pct) + '</b></td></tr>';
+          }).join("") + "</table></div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0;">No results yet.</p>') + "</div>";
+      content.innerHTML = html;
+      bindBackBar();
+    });
+  }
   function renderAdmin() {
     if (!session || session.role !== "admin") { showView("dashboard"); return; }
     var content = $("content");
     content.innerHTML = backBarHTML() + '<div class="card empty"><p>Loading admin panel…</p></div>';
     bindBackBar();
-    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings"), apiOrNull("/api/admin/subject-mocks"), apiOrNull("/api/admin/quizzes"), apiOrNull("/api/assignments"), apiOrNull("/api/handouts"), apiOrNull("/api/admin/chat/settings"), apiOrNull("/api/admin/chat/messages?limit=30"), apiOrNull("/api/admin/login-logs"), apiOrNull("/api/leaderboard")]).then(function (res) {
+    Promise.all([apiOrNull("/api/admin/students"), apiOrNull("/api/admin/results"), apiOrNull("/api/admin/settings"), apiOrNull("/api/admin/subject-mocks"), apiOrNull("/api/admin/quizzes"), apiOrNull("/api/assignments"), apiOrNull("/api/handouts"), apiOrNull("/api/admin/chat/settings"), apiOrNull("/api/admin/chat/messages?limit=30"), apiOrNull("/api/admin/login-logs")]).then(function (res) {
       var students = res[0] || [];
       var results = res[1] || [];
       var mockSettings = res[2] || {};
@@ -2447,7 +2427,6 @@
       var chatAdmin = res[7] || {};
       var chatRecent = res[8] || [];
       var loginLogs = res[9] || [];
-      var leaderboard = res[10] || [];
       var chatSettingsAdmin = chatAdmin.settings || { announcement_only: false, slow_mode_seconds: 30 };
       var chatMutes = chatAdmin.mutes || [];
       var maxAtt = mockSettings.mock_max_attempts || 1;
@@ -2467,13 +2446,6 @@
         '<div class="card stat"><span>Subject mocks</span><b>' + subjectMocks.length + '</b></div>' +
         '<div class="card stat"><span>Mock tests taken</span><b>' + results.filter(function (r) { return r.kind === "mock"; }).length + '</b></div></div>' +
         '<p class="note" style="margin:0.8rem 0 0;">Every list in this panel can be downloaded as CSV — use the Download CSV button on each list.</p></div>' +
-        adminCollapseHTML("Leaderboard — Admin Only", leaderboard.length + " students · one row per student",
-          '<p class="note" style="margin:0 0 0.8rem;">Students cannot see this. All quiz/mock marks of each student are combined, so 5-MCQ and 10-MCQ quizzes do not rank as separate rows.</p>' +
-          (leaderboard.length ? '<div class="table-wrap"><table class="sched-table"><tr><th style="text-align:left;">Rank</th><th style="text-align:left;">Student</th><th style="text-align:left;">Username</th><th>Tests</th><th>Total Marks</th><th>Percentage</th><th>Grade</th></tr>' +
-            leaderboard.map(function (r) {
-              var pct = Number(r.percentage) || 0;
-              return '<tr><td><b>#' + r.rank + '</b></td><td><b>' + esc(r.student_name || "") + '</b></td><td>' + esc(r.username || "") + '</td><td>' + r.tests_taken + '</td><td><b>' + r.score + "/" + r.total + '</b></td><td>' + pct + '%</td><td><b>' + gradeFor(pct) + '</b></td></tr>';
-            }).join("") + "</table></div>" : '<p style="color:var(--muted); font-size:0.9rem; margin:0;">No results yet.</p>')) +
         adminCollapseHTML("Recent Logins", loginLogs.length + " logins · admin only",
           '<p class="note" style="margin:0 0 0.8rem;">Who logged in, when, and from which device — latest 100 logins, newest first. Only you (admin) can see this.</p>' +
           (loginLogs.length ? '<div>' + loginLogs.map(function (lg) {
@@ -3722,7 +3694,15 @@
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () {
       try {
-        navigator.serviceWorker.register("sw.js").catch(function () {});
+        var swReloaded = false;
+        navigator.serviceWorker.addEventListener("controllerchange", function () {
+          if (swReloaded) return;
+          swReloaded = true;
+          window.location.reload();
+        });
+        navigator.serviceWorker.register("sw.js").then(function (reg) {
+          if (reg && reg.update) reg.update().catch(function () {});
+        }).catch(function () {});
       } catch (e) {}
     });
   }
