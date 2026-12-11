@@ -30,9 +30,9 @@ app.use(express.json({ limit: "10mb" }));
 // first, then ASF Act, then Pak Study.) The seed data keeps its own `sort`
 // values; the API orders by this list so the live database needs no data
 // migration.
-const SUBJECT_ORDER = ["english", "asf", "pakstudy", "gk", "maths", "islamiat"];
+const SUBJECT_ORDER = ["english", "pakstudy", "asf", "gk", "maths", "islamiat"];
 const SUBJECT_ORDER_SQL =
-  "CASE s.id WHEN 'english' THEN 0 WHEN 'asf' THEN 1 WHEN 'pakstudy' THEN 2 WHEN 'gk' THEN 3 WHEN 'maths' THEN 4 WHEN 'islamiat' THEN 5 ELSE 6 END";
+  "CASE s.id WHEN 'english' THEN 0 WHEN 'pakstudy' THEN 1 WHEN 'asf' THEN 2 WHEN 'gk' THEN 3 WHEN 'maths' THEN 4 WHEN 'islamiat' THEN 5 ELSE 6 END";
 
 // ---------- helpers ----------
 function stripAnswers(rows) {
@@ -661,7 +661,7 @@ app.get("/api/subject-mocks", authRequired, async (req, res) => {
   // after an admin date PATCH).
   const { rows } = await db.query(
     `SELECT * FROM subject_mocks ORDER BY open_date ASC NULLS LAST,
-       CASE subject_id WHEN 'english' THEN 0 WHEN 'asf' THEN 1 WHEN 'pakstudy' THEN 2
+       CASE subject_id WHEN 'english' THEN 0 WHEN 'pakstudy' THEN 1 WHEN 'asf' THEN 2
          WHEN 'gk' THEN 3 WHEN 'maths' THEN 4 WHEN 'islamiat' THEN 5 ELSE 6 END,
        created_at ASC`
   );
@@ -747,7 +747,7 @@ app.get("/api/admin/subject-mocks", authRequired, adminRequired, async (req, res
   // created by one migration in the same second.
   const { rows } = await db.query(
     `SELECT * FROM subject_mocks ORDER BY open_date ASC NULLS LAST,
-       CASE subject_id WHEN 'english' THEN 0 WHEN 'asf' THEN 1 WHEN 'pakstudy' THEN 2
+       CASE subject_id WHEN 'english' THEN 0 WHEN 'pakstudy' THEN 1 WHEN 'asf' THEN 2
          WHEN 'gk' THEN 3 WHEN 'maths' THEN 4 WHEN 'islamiat' THEN 5 ELSE 6 END,
        created_at ASC`
   );
