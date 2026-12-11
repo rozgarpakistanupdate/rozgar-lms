@@ -351,11 +351,11 @@
          share/copy-link and "Watch on YouTube" can never be clicked.
          Only the LMS controls below the shield work. */
       .yt-protected { position: absolute; inset: 0; background: #000; overflow: hidden; user-select: none; -webkit-user-select: none; }
-      .yt-protected .yt-api, .yt-protected iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
-      .yt-protected::before { content: ""; position: absolute; z-index: 2; left: 0; right: 0; top: 0; height: 64px; background: #000; pointer-events: none; }
-      .yt-protected::after { content: ""; position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; height: 64px; background: #000; pointer-events: none; }
+      .yt-protected .yt-api, .yt-protected iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none !important; }
+      .yt-protected::before { content: ""; position: absolute; z-index: 2; left: 0; right: 0; top: 0; height: 72px; background: linear-gradient(rgba(0,0,0,0.92), rgba(0,0,0,0.72) 62%, transparent); pointer-events: none; }
+      .yt-protected::after { content: ""; position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; height: 84px; background: linear-gradient(transparent, rgba(0,0,0,0.78) 58%, rgba(0,0,0,0.92)); pointer-events: none; }
       .yt-shield { position: absolute; inset: 0; z-index: 3; background: transparent; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-      .yt-watermark-big { position: absolute; z-index: 4; left: 50%; top: 46%; transform: translate(-50%,-50%); color: rgba(255,255,255,0.16); font-weight: 800; font-size: clamp(1.4rem, 6vw, 3rem); letter-spacing: 0.04em; pointer-events: none; white-space: nowrap; animation: yt-wm-drift 16s ease-in-out infinite alternate; }
+      .yt-watermark-big { position: absolute; z-index: 4; left: 50%; top: 46%; transform: translate(-50%,-50%); color: rgba(255,255,255,0.11); font-weight: 800; font-size: clamp(1.1rem, 4.5vw, 2.2rem); text-shadow: 0 1px 10px rgba(0,0,0,0.35); letter-spacing: 0.04em; pointer-events: none; white-space: nowrap; animation: yt-wm-drift 16s ease-in-out infinite alternate; }
       .yt-watermark-pill { position: absolute; z-index: 5; left: 4%; top: 8%; color: rgba(255,255,255,0.92); background: rgba(0,0,0,0.42); border: 1px solid rgba(255,255,255,0.35); border-radius: 999px; padding: 0.18rem 0.65rem; font-size: 0.78rem; font-weight: 700; pointer-events: none; white-space: nowrap; animation: yt-wm-move 22s ease-in-out infinite; }
       @keyframes yt-wm-drift { from { transform: translate(-58%,-62%); } to { transform: translate(-42%,-34%); } }
       @keyframes yt-wm-move {
@@ -363,10 +363,10 @@
         40% { left: 70%; top: 58%; } 60% { left: 10%; top: 66%; }
         80% { left: 38%; top: 30%; } 100% { left: 4%; top: 8%; }
       }
-      .yt-center-play { position: absolute; z-index: 6; left: 50%; top: 46%; transform: translate(-50%,-50%); width: 68px; height: 68px; border-radius: 50%; background: rgba(10,53,36,0.88); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 1.7rem; pointer-events: none; box-shadow: 0 8px 28px rgba(0,0,0,0.45); }
+      .yt-center-play { position: absolute; z-index: 6; left: 50%; top: 46%; transform: translate(-50%,-50%); width: 68px; height: 68px; border-radius: 50%; background: linear-gradient(145deg, #0e5c3b, #0a3524); color: #f3d27a; border: 2px solid rgba(243,210,122,0.75); display: flex; align-items: center; justify-content: center; font-size: 1.7rem; pointer-events: none; box-shadow: 0 8px 28px rgba(0,0,0,0.45); }
       .yt-center-play.hidden { display: none; }
-      .yt-controls { position: absolute; z-index: 7; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 0.55rem; padding: 0.55rem 0.7rem calc(0.55rem + env(safe-area-inset-bottom)); background: rgba(0,0,0,0.94); color: #fff; }
-      .yt-controls button { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35); background: rgba(255,255,255,0.14); color: #fff; cursor: pointer; font-size: 1rem; }
+      .yt-controls { position: absolute; z-index: 7; left: 0.65rem; right: 0.65rem; bottom: calc(0.65rem + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 0.55rem; padding: 0.45rem 0.65rem; background: rgba(6,26,18,0.82); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,0.38); }
+      .yt-controls button { flex: none; width: 38px; height: 38px; border-radius: 50%; border: 1px solid rgba(243,210,122,0.45); background: rgba(255,255,255,0.10); color: #fff; cursor: pointer; font-size: 0.95rem; } .yt-controls button:hover { background: rgba(212,175,55,0.28); }
       .yt-controls input[type="range"] { accent-color: #d4af37; cursor: pointer; }
       .yt-seek { flex: 1; min-width: 60px; }
       .yt-volume { width: 74px; flex: none; }
@@ -659,16 +659,16 @@
       .notes-collapse > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 0.6rem; padding: 0.85rem 1.05rem; font-weight: 800; color: var(--green-text); }
       .notes-collapse > summary::-webkit-details-marker { display: none; }
       .notes-collapse .notes-count { margin-left: auto; font-size: 0.82rem; font-weight: 700; color: var(--muted); }
-      .notes-collapse .notes-arrow { color: var(--muted); transition: transform 0.2s ease; }
+      .notes-collapse .notes-arrow { margin-left: 0.2rem; width: 30px; height: 30px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--green-50); color: var(--green-text); font-size: 1rem; transition: transform 0.25s ease, background 0.2s ease; } .notes-collapse > summary:hover .notes-arrow { background: #dcebe1; }
       .notes-collapse[open ] .notes-arrow { transform: rotate(180deg); }
       .notes-collapse > ul { padding: 0 1.05rem 1rem 2.2rem; }
-      .admin-collapse { margin-bottom: 1rem; padding: 0; overflow: hidden; }
-      .admin-collapse > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap; padding: 1.05rem 1.25rem; }
+      .admin-collapse { margin-bottom: 1rem; padding: 0; overflow: hidden; border-radius: 14px; }
+      .admin-collapse > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap; padding: 1rem 1.15rem; background: linear-gradient(120deg, var(--green-50), var(--surface) 65%); }
       .admin-collapse > summary::-webkit-details-marker { display: none; }
       .admin-collapse > summary:hover { background: var(--surface-2); }
       .admin-collapse-title { font-size: 1.05rem; font-weight: 800; color: var(--ink); }
       .admin-collapse-meta { font-size: 0.86rem; color: var(--muted); font-weight: 600; }
-      .admin-collapse-arrow { margin-left: auto; color: var(--muted); font-size: 1.1rem; transition: transform 0.2s ease; }
+      .admin-collapse-arrow { margin-left: auto; width: 34px; height: 34px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: #0a3524; color: #f3d27a; font-size: 1.05rem; box-shadow: 0 4px 14px rgba(10,53,36,0.28); transition: transform 0.25s ease, background 0.2s ease; } .admin-collapse > summary:hover .admin-collapse-arrow { background: #0e5c3b; }
       .admin-collapse[open ] .admin-collapse-arrow { transform: rotate(180deg); }
       .admin-collapse-body { border-top: 1px solid var(--line); padding: 1rem 1.25rem 1.2rem; }
       .admin-collapse .admin-collapse { margin: 1rem 0 0; }
