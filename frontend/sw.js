@@ -7,7 +7,7 @@
 // forever — that is what hid the 2 Dec 2026 delete fix from the live
 // retest (old app.js kept running after deploy). Bump the number, deploy,
 // and the new worker installs, caches fresh files and deletes this one.
-var CACHE = "rpu-lms-v16";
+var CACHE = "rpu-lms-v17";
 var SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -62,7 +62,7 @@ self.addEventListener("fetch", function (e) {
   // a live retest). On network failure fall back to the cached copy, so
   // offline loads still work. Images/CSS stay cache-first.
   if (url.origin === self.location.origin) {
-    if (url.pathname === "/js/app.js" || url.pathname === "/js/config.js") {
+    if (url.pathname === "/js/app.js" || url.pathname === "/js/config.js" || url.pathname === "/css/style.css" || url.pathname === "/") {
       e.respondWith(
         fetch(e.request).then(function (res) {
           var copy = res.clone();
