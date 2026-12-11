@@ -7,7 +7,7 @@
 // forever — that is what hid the 2 Dec 2026 delete fix from the live
 // retest (old app.js kept running after deploy). Bump the number, deploy,
 // and the new worker installs, caches fresh files and deletes this one.
-var CACHE = "rpu-lms-v18";
+var CACHE = "rpu-lms-v19";
 var SHELL = [
   "/",
   "/manifest.webmanifest",
