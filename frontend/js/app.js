@@ -1072,9 +1072,8 @@
     // moving username watermark traces screen recordings.
     function protectedOverlay() {
       var identity = esc(watermarkIdentity());
-      return '<div class="lec-top-cover" aria-hidden="true"><span>Rozgar Pakistan Update</span></div>' +
-        '<div class="yt-watermark-big" aria-hidden="true">' + identity + '</div>' +
-        '<div class="yt-watermark-pill" aria-hidden="true">' + identity + '</div>';
+      return '<div class="lec-top-cover" aria-hidden="true"><img src="assets/logo.png" alt="" /><span>Rozgar Pakistan Update</span></div>' +
+        '<div class="yt-watermark-pill lec-watermark-pill" aria-hidden="true">' + identity + '</div>';
     }
     if (videoWatchdog) { clearTimeout(videoWatchdog); videoWatchdog = null; }
     function playWistia(reason) {
