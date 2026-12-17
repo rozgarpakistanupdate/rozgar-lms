@@ -1036,9 +1036,6 @@
     var player = document.querySelector("#videoModal .player");
     var watchLink = $("modalWatchLink");
     var note = $("modalLectureText");
-    // No download for YouTube / not-yet-added lectures.
-    var dlLink0 = $("modalDownloadLink");
-    if (dlLink0) { dlLink0.href = "#"; dlLink0.classList.add("hidden"); }
     if (youtubeId) {
       destroyProtectedPlayers();
       player.innerHTML = '<div class="yt-protected"></div>';
@@ -1070,26 +1067,26 @@
     var player = document.querySelector("#videoModal .player");
     var watchLink = $("modalWatchLink");
     var note = $("modalLectureText");
-    var dlLink = $("modalDownloadLink");
-    // Lecture download: the stored Drive link is a /file/d/<id>/preview
-    // URL — the uc?export=download form forces a real file download
-    // (also on phones, via a plain anchor). No Drive link: fall back to
-    // opening the Wistia link. No link at all: no button.
-    function driveDownloadUrl(driveLink) {
-      var m = String(driveLink || "").match(/\/file\/d\/([^\/]+)/);
-      return m ? "https://drive.google.com/uc?export=download&id=" + m[1] : null;
+    // No lecture download (2026-12-17): lectures play only inside the
+    // LMS. A top cover blocks Drive/Wistia pop-out/share controls and a
+    // moving username watermark traces screen recordings.
+    function protectedOverlay() {
+      var identity = esc(watermarkIdentity());
+      return '<div class="lec-top-cover" aria-hidden="true"><span>Rozgar Pakistan Update</span></div>' +
+        '<div class="yt-watermark-big" aria-hidden="true">' + identity + '</div>' +
+        '<div class="yt-watermark-pill" aria-hidden="true">' + identity + '</div>';
     }
     if (videoWatchdog) { clearTimeout(videoWatchdog); videoWatchdog = null; }
     function playWistia(reason) {
       if (!lec.wistia_link) return false;
-      player.innerHTML = '<iframe src="' + esc(lec.wistia_link) + '?autoplay=1" title="' + esc(title) + '" allow="accelerometer; autoplay; encrypted-media; picture-in-picture; web-share" allowfullscreen style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe>';
+      player.innerHTML = '<iframe src="' + esc(lec.wistia_link) + '?autoplay=1" title="' + esc(title) + '" allow="autoplay; encrypted-media; fullscreen" allowfullscreen style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe>' + protectedOverlay();
       note.textContent = reason === "auto" ? "Drive link slow tha — Wistia se chal raha hai." : "Wistia se chal raha hai.";
       watchLink.onclick = null;
       watchLink.classList.add("hidden");
       return true;
     }
     function playDrive() {
-      player.innerHTML = '<iframe src="' + esc(lec.drive_link) + '" title="' + esc(title) + '" allow="accelerometer; autoplay; encrypted-media; picture-in-picture; web-share" allowfullscreen style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe>';
+      player.innerHTML = '<iframe src="' + esc(lec.drive_link) + '" title="' + esc(title) + '" allow="autoplay; encrypted-media; fullscreen" allowfullscreen style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe>' + protectedOverlay();
       note.textContent = "Playing inside the LMS (Google Drive).";
       if (lec.wistia_link) {
         watchLink.textContent = "Having trouble? Watch on Wistia";
@@ -1116,14 +1113,6 @@
     if (lec.drive_link) playDrive();
     else if (lec.wistia_link) playWistia("manual");
     else openVideo(title, null);
-    // The button lives in openVideoDual, which only runs for unlocked
-    // lecture rows — so it follows exactly the same lock rules as the
-    // player (admin bypasses locks, same as playback).
-    if (dlLink) {
-      var dlUrl = driveDownloadUrl(lec.drive_link) || lec.wistia_link || null;
-      if (dlUrl) { dlLink.href = dlUrl; dlLink.classList.remove("hidden"); }
-      else { dlLink.href = "#"; dlLink.classList.add("hidden"); }
-    }
     $("videoModal").classList.remove("hidden");
     document.body.classList.add("modal-open");
   }
@@ -1133,13 +1122,12 @@
     if (videoWatchdog) { clearTimeout(videoWatchdog); videoWatchdog = null; }
     var wl = $("modalWatchLink");
     if (wl) wl.onclick = null;
-    var dl = $("modalDownloadLink");
-    if (dl) { dl.href = "#"; dl.classList.add("hidden"); }
     var player = document.querySelector("#videoModal .player");
     if (player) player.innerHTML = "";
     $("videoModal").classList.add("hidden");
     document.body.classList.remove("modal-open");
   }
+  document.querySelector("#videoModal .player").addEventListener("contextmenu", function (e) { e.preventDefault(); });
   $("modalClose").addEventListener("click", closeVideo);
   $("videoModal").addEventListener("click", function (e) {
     if (e.target === $("videoModal")) closeVideo();
