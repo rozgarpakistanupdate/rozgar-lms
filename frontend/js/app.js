@@ -1035,6 +1035,8 @@
     if (titleEl) titleEl.textContent = title;
     var player = document.querySelector("#videoModal .player");
     var watchLink = $("modalWatchLink");
+    var fsHide = $("modalFullscreen");
+    if (fsHide) fsHide.classList.add("hidden");
     var note = $("modalLectureText");
     if (youtubeId) {
       destroyProtectedPlayers();
@@ -1079,14 +1081,14 @@
     function playWistia(reason) {
       if (!lec.wistia_link) return false;
       player.innerHTML = '<iframe src="' + esc(lec.wistia_link) + '?autoplay=1" title="' + esc(title) + '" allow="autoplay; encrypted-media; fullscreen" allowfullscreen style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe>' + protectedOverlay();
-      note.textContent = reason === "auto" ? "Drive link slow tha — Wistia se chal raha hai." : "Wistia se chal raha hai.";
+      note.textContent = (reason === "auto" ? "Drive link slow tha — Wistia se chal raha hai. " : "Wistia se chal raha hai. ") + "Speed aur seek ke liye video par tap karein, neeche options aayenge.";
       watchLink.onclick = null;
       watchLink.classList.add("hidden");
       return true;
     }
     function playDrive() {
       player.innerHTML = '<iframe src="' + esc(lec.drive_link) + '" title="' + esc(title) + '" allow="autoplay; encrypted-media; fullscreen" allowfullscreen style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe>' + protectedOverlay();
-      note.textContent = "Playing inside the LMS (Google Drive).";
+      note.textContent = "Playing inside the LMS (Google Drive). Speed, forward aur seek ke liye video par tap karein, neeche options aayenge.";
       if (lec.wistia_link) {
         watchLink.textContent = "Having trouble? Watch on Wistia";
         watchLink.href = "#";
@@ -1109,6 +1111,15 @@
         if (videoWatchdog) { clearTimeout(videoWatchdog); videoWatchdog = null; }
       });
     }
+    var fsBtn = $("modalFullscreen");
+    if (fsBtn) {
+      fsBtn.classList.remove("hidden");
+      fsBtn.onclick = function () {
+        var el = document.querySelector("#videoModal .player");
+        if (el && el.requestFullscreen) el.requestFullscreen();
+        else if (el && el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      };
+    }
     if (lec.drive_link) playDrive();
     else if (lec.wistia_link) playWistia("manual");
     else openVideo(title, null);
@@ -1121,6 +1132,8 @@
     if (videoWatchdog) { clearTimeout(videoWatchdog); videoWatchdog = null; }
     var wl = $("modalWatchLink");
     if (wl) wl.onclick = null;
+    var fsb = $("modalFullscreen");
+    if (fsb) { fsb.onclick = null; fsb.classList.add("hidden"); }
     var player = document.querySelector("#videoModal .player");
     if (player) player.innerHTML = "";
     $("videoModal").classList.add("hidden");
