@@ -49,11 +49,22 @@
     var headers = { "Content-Type": "application/json" };
     var token = getToken();
     if (token) headers.Authorization = "Bearer " + token;
-    return fetch(API + path, {
-      method: opts.method || "GET",
-      headers: headers,
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-    }).then(function (r) {
+    // Slow mobile networks + cold backend made login fail with raw
+    // "Failed to fetch" (2026-12-22). Retry network errors twice
+    // before giving up, with a clear message for the student.
+    function attempt(triesLeft) {
+      return fetch(API + path, {
+        method: opts.method || "GET",
+        headers: headers,
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+      }).catch(function (e) {
+        if (triesLeft > 0) {
+          return new Promise(function (res) { setTimeout(res, 1500); }).then(function () { return attempt(triesLeft - 1); });
+        }
+        throw new Error("Internet slow hai ya connection ruk gaya. Thodi dair baad dobara try karein.");
+      });
+    }
+    return attempt(2).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (!r.ok) {
           var err = new Error((j && j.error) || ("Request failed (" + r.status + ")"));
