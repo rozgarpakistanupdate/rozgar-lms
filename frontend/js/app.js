@@ -782,7 +782,12 @@
         } else {
         if (t.topic_date) html += '<p class="topic-date">Scheduled: ' + dispDate(t.topic_date) + "</p>";
         t.lectures.forEach(function (lec, li) {
-          if (lec.youtube_id) {
+          if (lec.youtube_id && s.id === "maths") {
+            // Math lectures play on YouTube itself (user instruction 2027-01-01)
+            html += '<div class="lecture"><button class="thumb" aria-label="Video lecture: ' + esc(lec.title) + '"><img src="assets/asf.jpg" alt="" /><span class="play"><span>&#9654;</span></span></button><div><b>Lecture ' + (li + 1) + ": " + esc(lec.title) + '</b><span>Video lecture · YouTube par chalegi · Rozgar Pakistan Update</span></div>' +
+              '<a class="btn small gold" href="https://youtu.be/' + esc(lec.youtube_id) + '" target="_blank" rel="noopener">&#9654; Watch on YouTube</a>' +
+              '<button class="btn small ghost" data-lecquiz="' + i + ":" + li + '" data-qfrom="lectures">Quiz</button></div>';
+          } else if (lec.youtube_id) {
             html += '<div class="yt-box"><div class="yt-frame"><div class="yt-protected" data-yt-protected="' + esc(lec.youtube_id) + '" data-yt-title="' + esc(lec.title) + '"></div></div>' +
               '<div class="yt-meta"><b style="font-size:0.95rem;">Lecture ' + (li + 1) + ": " + esc(lec.title) + '</b><span>Duration ' + lec.duration + '</span><span>Video by Educate Pakistan with Muhammad Nasir</span><button class="btn small ghost" data-lecquiz="' + i + ":" + li + '" data-qfrom="lectures">Quiz</button></div></div>';
           } else if (lec.drive_link || lec.wistia_link) {
